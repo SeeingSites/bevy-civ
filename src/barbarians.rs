@@ -143,6 +143,7 @@ pub fn process_barbarians(
     territory: &HashMap<Hex, (u32, Hex)>,
     turn: u32,
     world_techs: usize,
+    rng: &mut impl Rng,
 ) {
     let Some(every) = spawn_every(state.level) else { return };
     state.spawn_timer += 1;
@@ -150,7 +151,6 @@ pub fn process_barbarians(
         return;
     }
     state.spawn_timer = 0;
-    let mut rng = rand::thread_rng();
     let wild: Vec<Hex> = tiles
         .iter()
         .filter(|t| t.terrain != crate::terrain::Terrain::Water && !territory.contains_key(&t.coord))

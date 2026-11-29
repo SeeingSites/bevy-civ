@@ -309,8 +309,8 @@ pub fn process_ai_turn(
     commands: &mut Commands,
     must_fall: &[Hex],
     ground_at: &dyn Fn(Hex) -> Ground,
+    rng: &mut impl Rng,
 ) -> Vec<AiAttack> {
-    let mut rng = rand::thread_rng();
     let mut attacks = Vec::new();
 
     // Seat 0 is the player at the keyboard; other humans (online play) research as they chose, and
@@ -1022,7 +1022,7 @@ mod tests {
         mut commands: Commands,
     ) {
         let cities = [(Hex::ZERO, 1)];
-        process_ai_turn(&mut civs, &mut units, &cities, &tiles, &|_, _| false, &mut jobs.0, &|hex, _| hex.distance_to(Hex::ZERO) <= 2, &mut Ferries::default(), &mut commands, &[], &|_| Ground::open(Terrain::Plains));
+        process_ai_turn(&mut civs, &mut units, &cities, &tiles, &|_, _| false, &mut jobs.0, &|hex, _| hex.distance_to(Hex::ZERO) <= 2, &mut Ferries::default(), &mut commands, &[], &|_| Ground::open(Terrain::Plains), &mut rand::thread_rng());
     }
 
     fn rival() -> Civ {
@@ -1143,7 +1143,7 @@ mod tests {
     ) {
         // Rival city at the origin, the player's city three tiles east; they are at war.
         let cities = [(Hex::ZERO, 1), (Hex::new(3, 0), 0)];
-        process_ai_turn(&mut civs, &mut units, &cities, &tiles, &|a, b| a != b, &mut HashMap::new(), &|_, _| false, &mut Ferries::default(), &mut commands, &[], &|_| Ground::open(Terrain::Plains));
+        process_ai_turn(&mut civs, &mut units, &cities, &tiles, &|a, b| a != b, &mut HashMap::new(), &|_, _| false, &mut Ferries::default(), &mut commands, &[], &|_| Ground::open(Terrain::Plains), &mut rand::thread_rng());
     }
 
     #[test]
@@ -1181,7 +1181,7 @@ mod tests {
 
     fn war_attacks(mut civs: ResMut<Civilizations>, mut units: Query<(Entity, &mut Unit)>, tiles: Query<&mut HexTile>, mut commands: Commands) -> Vec<(Hex, bool)> {
         let cities = [(Hex::ZERO, 1), (Hex::new(3, 0), 0)];
-        process_ai_turn(&mut civs, &mut units, &cities, &tiles, &|a, b| a != b, &mut HashMap::new(), &|_, _| false, &mut Ferries::default(), &mut commands, &[], &|_| Ground::open(Terrain::Plains))
+        process_ai_turn(&mut civs, &mut units, &cities, &tiles, &|a, b| a != b, &mut HashMap::new(), &|_, _| false, &mut Ferries::default(), &mut commands, &[], &|_| Ground::open(Terrain::Plains), &mut rand::thread_rng())
             .into_iter()
             .map(|a| (a.target, a.bombard))
             .collect()
@@ -1266,7 +1266,7 @@ mod tests {
 
     fn naval_phase(mut civs: ResMut<Civilizations>, mut units: Query<(Entity, &mut Unit)>, tiles: Query<&mut HexTile>, mut commands: Commands) -> Vec<Hex> {
         let cities = [(Hex::ZERO, 1)];
-        process_ai_turn(&mut civs, &mut units, &cities, &tiles, &|a, b| a != b, &mut HashMap::new(), &|_, _| false, &mut Ferries::default(), &mut commands, &[], &|_| Ground::open(Terrain::Plains))
+        process_ai_turn(&mut civs, &mut units, &cities, &tiles, &|a, b| a != b, &mut HashMap::new(), &|_, _| false, &mut Ferries::default(), &mut commands, &[], &|_| Ground::open(Terrain::Plains), &mut rand::thread_rng())
             .into_iter()
             .map(|a| a.target)
             .collect()

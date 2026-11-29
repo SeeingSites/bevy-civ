@@ -403,6 +403,11 @@ pub struct GameState {
     /// Foreign migrants may settle in our cities.
     #[serde(default = "welcome_by_default")]
     pub welcome_migrants: bool,
+    /// Online play: the game's random seed (Civilization III's "preserve random seed"), so that
+    /// loading the game again and doing the same thing gives the same result. 0 (a game on one
+    /// computer, or one saved before there was a seed): chance as it always was.
+    #[serde(default)]
+    pub rng_seed: u64,
     /// Citizens who have moved between cities so far, and how many of them crossed a border.
     #[serde(default)]
     pub migrations: (u32, u32),
@@ -499,6 +504,7 @@ impl Default for GameState {
             drafted: HashSet::new(),
             sold: HashSet::new(),
             welcome_migrants: true,
+            rng_seed: 0,
             migrations: (0, 0),
             raiders: (0, 0, 0),
             last_turn: LAST_TURN,
@@ -508,6 +514,46 @@ impl Default for GameState {
             accounts: HashMap::new(),
             unit_support: 0,
         }
+    }
+}
+
+/// What a draw of chance is for (part of its key; see `GameState::rng_for`).
+pub mod draw {
+    pub const ATTACK: i64 = 1;
+    pub const BOMBARD: i64 = 2;
+    pub const SPY: i64 = 3;
+    pub const VILLAGE: i64 = 4;
+    pub const NUKE: i64 = 5;
+    pub const WORLD: i64 = 6;
+    pub const RELIGION: i64 = 7;
+    pub const BARBARIANS: i64 = 8;
+}
+
+/// A stable number for a name (to key a draw of chance by what takes part in it).
+pub fn name_key(name: &str) -> i64 {
+    name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)) as i64
+}
+
+impl GameState {
+    /// The chance for one event: drawn from the game's seed, the turn and what the event is (who
+    /// attacks whom, from where, how hurt), so a game loaded again and played the same way comes
+    /// out the same - reloading does not roll the dice again. Without a seed, as random as ever.
+    pub fn rng_for(&self, key: &[i64]) -> rand::rngs::StdRng {
+        use rand::SeedableRng;
+        if self.rng_seed == 0 {
+            return rand::rngs::StdRng::from_entropy();
+        }
+        let mix = |h: u64| {
+            // splitmix64's finaliser
+            let h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            h ^ (h >> 31)
+        };
+        let mut h = mix(self.rng_seed ^ (self.turn as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        for k in key {
+            h = mix(h ^ *k as u64);
+        }
+        rand::rngs::StdRng::seed_from_u64(h)
     }
 }
 
@@ -1343,6 +1389,9 @@ fn setup_world(
         developed: scenario.developed,
         difficulty: new_game.difficulty,
         last_turn: scenario.fixed_last_turn().unwrap_or(new_game.last_turn),
+        // An online game keeps its dice with it (see `GameState::rng_for`). 53 bits, so that the
+        // page's JavaScript carries it through JSON exactly.
+        rng_seed: if humans >= 2 { (rand::random::<u64>() >> 11) | 1 } else { 0 },
         ..default()
     };
     commands.insert_resource(BarbarianState { spawn_timer: 0, level: new_game.barbarians });
@@ -1873,6 +1922,21 @@ fn handle_map_click(
                     }
                 }
             } else if adjacent && unit.can_move() && unit.unit_type.is_military() {
+                // The dice for this battle: the same attack, loaded again, ends the same way.
+                let (d_hp0, d_level0, _) = vitals.get(&enemy_entity).copied().unwrap_or((3, 0, false));
+                let mut dice = state.rng_for(&[
+                    draw::ATTACK,
+                    unit.position.x as i64,
+                    unit.position.y as i64,
+                    hex.x as i64,
+                    hex.y as i64,
+                    unit.hp as i64,
+                    unit.level as i64,
+                    d_hp0 as i64,
+                    d_level0 as i64,
+                    name_key(unit.unit_type.name()),
+                    name_key(enemy_type.name()),
+                ]);
                 unit.spend(StepCost::Full);
                 // A bomber may be met by an enemy fighter within three tiles of the target.
                 if unit.unit_type.is_bomber() {
@@ -1884,7 +1948,7 @@ fn handle_map_click(
                                 f.end_move();
                             }
                         });
-                        if rand::thread_rng().gen_bool(UnitType::interception_odds(fighter_kind, unit.unit_type)) {
+                        if dice.gen_bool(UnitType::interception_odds(fighter_kind, unit.unit_type)) {
                             log.push("Enemy fighters intercept our bomber and shoot it down!");
                             commands.entity(selected).try_despawn_recursive();
                             selection.unit = None;
@@ -1911,7 +1975,7 @@ fn handle_map_click(
                     Side { kind: unit.unit_type, hp: unit.hp, level: unit.level, led: led(unit.position, PLAYER), members: unit.members() },
                     Side { kind: enemy_type, hp: d_hp, level: d_level, led: led(hex, enemy_owner), members: members_of.get(&enemy_entity).copied().unwrap_or(1) },
                     Ground { terrain, fortified: dug_in, walls, river: rivers.tiles.contains(&hex), coast_fort, city: population, fortress, last_stand },
-                    &mut rand::thread_rng(),
+                    &mut dice,
                 );
                 // The defender's wounds (it is another entity, so the change is queued).
                 let wound = |commands: &mut Commands, hp: u32, promote: bool| {
@@ -1932,7 +1996,7 @@ fn handle_map_click(
                     character(owner).map_or(combat::promotion_chance(level, false, barbarian), |c| c.promotion_chance(level, barbarian))
                 };
                 let won_chance = if matches!(outcome, Outcome::Won { .. }) { chance(PLAYER, unit.level, enemy_owner) } else { chance(enemy_owner, d_level, PLAYER) };
-                let promoted = rand::thread_rng().gen_bool(won_chance);
+                let promoted = dice.gen_bool(won_chance);
                 let (result, good) = match outcome {
                     Outcome::Won { attacker_hp } => (format!("Victory! {attacker_hp}/{} HP", unit.max_hp()), true),
                     Outcome::Retreated { .. } => ("Pulled back".to_string(), false),
@@ -1980,7 +2044,7 @@ fn handle_map_click(
                         commands.queue(|world: &mut World| world.resource_mut::<GameState>().gold += bevy_civ::unit::PLUNDER_GOLD);
                         log.push(format!("Our {} brings back {} gold in plunder.", unit.unit_type.name(), bevy_civ::unit::PLUNDER_GOLD));
                     }
-                    if great.victory(PLAYER, fought_as, &mut rand::thread_rng()) {
+                    if great.victory(PLAYER, fought_as, &mut dice) {
                         spawn_unit(&mut commands, unit.position, UnitType::GreatGeneral, PLAYER);
                         log.push(format!("The victory of our elite {} brings forth a Great General! Keep it with your troops (they fight half again as hard), or form an army in one of our cities.", unit.unit_type.name()));
                     }
@@ -3234,7 +3298,8 @@ fn apply_actions(
                     ..Ground::open(terrain)
                 };
                 let defender = Side { kind: defending_as(their_kind, at, &map), hp: their_hp, level: their_level, led: false, members };
-                let hp = combat::bombard(kind, defender, ground, &mut rand::thread_rng());
+                let mut dice = state.rng_for(&[draw::BOMBARD, at.x as i64, at.y as i64, their_hp as i64, their_level as i64, name_key(kind.name())]);
+                let hp = combat::bombard(kind, defender, ground, &mut dice);
                 if let Ok(mut victim) = units.get_mut(target) {
                     victim.hp = hp;
                 }
@@ -3528,7 +3593,7 @@ fn apply_actions(
                         log.push(format!("{civ_name} know nothing we do not."));
                         continue;
                     }
-                    let mut rng = rand::thread_rng();
+                    let mut rng = state.rng_for(&[draw::SPY, at.x as i64, at.y as i64, victim as i64, name_key(&format!("{mission:?}"))]);
                     if rng.gen::<f32>() < mission.odds_with(city_walls.contains(&at), player_agency) {
                         match mission {
                             Mission::StealTech => {
@@ -3972,7 +4037,7 @@ fn process_turn(
         .filter(|(c, _, _)| matches!(&c.production_queue, Some(ProductionItem::Building(b)) if b.is_wonder()))
         .map(|(c, _, _)| (c.position, c.owner))
         .collect();
-    let mut rng = rand::thread_rng();
+    let mut rng = state.rng_for(&[draw::WORLD]);
     let gov = state.government;
     prof::mark("setup: research, wonders, routes");
     // Each civilization lives under its own government. Computer players adopt the best they know.
@@ -5231,7 +5296,7 @@ fn process_turn(
             }
         }
     }
-    let attacks = process_ai_turn(&mut civs, &mut units, &city_owners, &tiles, &hostile, &mut road_jobs, &owns, &mut ferries, &mut commands, &must_fall, &ground_at);
+    let attacks = process_ai_turn(&mut civs, &mut units, &city_owners, &tiles, &hostile, &mut road_jobs, &owns, &mut ferries, &mut commands, &must_fall, &ground_at, &mut rng);
     let names: HashMap<u32, String> = civs.players.iter().map(|c| (c.id, c.adjective.clone())).collect();
     let civ_name = |owner: u32| names.get(&owner).cloned().unwrap_or_else(|| bevy_civ::theme::term("barbarian", "Barbarian").to_string());
 
@@ -5368,7 +5433,7 @@ fn process_turn(
         tally.retreated += u32::from(matches!(outcome, Outcome::Retreated { .. }));
         // Hit points left after the fight, and a chance of promotion for the victor (`beat`: whose
         // unit it defeated).
-        let mut settle = |entity: Entity, hp: u32, beat: Option<u32>, rng: &mut rand::rngs::ThreadRng| {
+        let mut settle = |entity: Entity, hp: u32, beat: Option<u32>, rng: &mut rand::rngs::StdRng| {
             if let Ok((_, mut unit)) = units.get_mut(entity) {
                 unit.hp = hp.max(1);
                 if let Some(loser) = beat {
@@ -5928,7 +5993,8 @@ fn process_turn(
     let all_positions: Vec<Hex> = units.iter().filter(|(e, _)| !dead.contains(e)).map(|(_, u)| u.position).collect();
     let living: Vec<usize> = civs.players.iter().filter(|c| !c.eliminated && c.id != PLAYER).map(|c| c.tech.researched.len()).chain(std::iter::once(tech.researched.len())).collect();
     let world_techs = living.iter().sum::<usize>() / living.len().max(1);
-    process_barbarians(&mut barbarians, &mut commands, &tiles, &all_positions, &supplies.territory, state.turn, world_techs);
+    let mut barbarian_dice = state.rng_for(&[draw::BARBARIANS]);
+    process_barbarians(&mut barbarians, &mut commands, &tiles, &all_positions, &supplies.territory, state.turn, world_techs, &mut barbarian_dice);
 
     let unit_positions: Vec<Hex> = units.iter().filter(|(e, u)| u.owner == PLAYER && !dead.contains(e)).map(|(_, u)| u.position).collect();
     let city_positions: Vec<Hex> = cities.iter().filter(|(c, _, _)| c.owner == PLAYER).map(|(c, _, _)| c.position).collect();
@@ -6238,7 +6304,7 @@ pub fn religion_turn(
     }
     let fresh = *last == 0;
     *last = state.turn;
-    let mut rng = rand::thread_rng();
+    let mut rng = state.rng_for(&[draw::RELIGION]);
     let city_list: Vec<(Hex, u32, String, bool, u32)> = cities.iter().map(|c| (c.position, c.owner, c.name.clone(), c.is_capital, c.population)).collect();
     let positions: Vec<Hex> = city_list.iter().map(|c| c.0).collect();
     religions.retain(&positions);
@@ -6343,11 +6409,11 @@ pub fn visit_villages(
         .filter(|u| u.owner != BARBARIANS && u.unit_type.domain() == Domain::Land && villages.sites.contains(&u.position))
         .map(|u| (u.owner, u.position, u.unit_type))
         .collect();
-    let mut rng = rand::thread_rng();
     for (owner, at, kind) in visits {
         if !villages.sites.remove(&at) {
             continue;
         }
+        let mut rng = state.rng_for(&[draw::VILLAGE, at.x as i64, at.y as i64, owner as i64]);
         // What a village gives cannot be taken back.
         if owner == PLAYER {
             if let Some(last) = last_move.as_mut() {
@@ -6607,8 +6673,8 @@ pub fn nuclear_strikes(
 ) {
     prof::mark("work tiles");
     let name_of = |id: u32| if id == PLAYER { "We".to_string() } else { civs.players.iter().find(|c| c.id == id).map(|c| capitalised(&c.name)).unwrap_or_else(|| "Someone".into()) };
-    let mut rng = rand::thread_rng();
     for strike in strikes.read() {
+        let mut rng = state.rng_for(&[draw::NUKE, strike.at.x as i64, strike.at.y as i64]);
         dirty.map = true;
         let target_city = cities.iter().find(|(c, _)| c.position == strike.at).map(|(c, _)| (c.owner, c.name.clone()));
         let victim = target_city.as_ref().map(|(o, _)| *o).or_else(|| supplies.territory.get(&strike.at).map(|(o, _)| *o));
@@ -6704,6 +6770,26 @@ fn refresh_supplies(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_online_game_keeps_its_dice_so_reloading_does_not_reroll() {
+        use rand::Rng;
+        let state = GameState { rng_seed: 0x5eed, turn: 12, ..Default::default() };
+        let key = [draw::ATTACK, 1, 2, 2, 2, 3, 0, 3, 1, name_key("Legion"), name_key("Spearman")];
+        let roll = |s: &GameState, k: &[i64]| -> Vec<u32> { let mut r = s.rng_for(k); (0..8).map(|_| r.gen_range(0..1000)).collect() };
+        // The same attack in the same game, after loading it again (a copy of the state): same dice.
+        let again: GameState = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+        assert_eq!(roll(&state, &key), roll(&again, &key));
+        // Another attack, another turn or another game: other dice.
+        let mut other = key;
+        other[5] = 2;
+        assert_ne!(roll(&state, &key), roll(&state, &other));
+        assert_ne!(roll(&state, &key), roll(&GameState { turn: 13, ..again.clone() }, &key));
+        assert_ne!(roll(&state, &key), roll(&GameState { rng_seed: 7, ..again }, &key));
+        // An old save (no seed) loads as a game without one: chance as before.
+        let old: GameState = serde_json::from_str(&serde_json::to_string(&GameState::default()).unwrap().replace("\"rng_seed\":0,", "")).unwrap();
+        assert_eq!(old.rng_seed, 0);
+    }
 
     #[test]
     fn ships_and_aircraft_keep_their_own_speed_at_sea() {
