@@ -113,6 +113,8 @@ pub mod prof {
     }
 }
 mod balance;
+#[cfg(feature = "balance-sim")]
+mod balance_sim;
 mod client;
 mod foreign;
 mod governor;
@@ -996,6 +998,15 @@ fn main() {
         }
     }
     // `--autoplay [scenario] [turns]`: a whole game between computer players, without a window.
+    // `--balance-sim <games> <turns> <out_dir> <first_seed_index>` (the Civ III mode experiment's
+    // harness, src/balance_sim.rs; only with `--features balance-sim`).
+    #[cfg(feature = "balance-sim")]
+    if let Some(i) = args.iter().position(|a| a == "--balance-sim") {
+        let n = |k: usize, d: u32| args.get(i + k).and_then(|s| s.parse().ok()).unwrap_or(d);
+        let out = args.get(i + 3).cloned().unwrap_or_else(|| "balance-sim-out".into());
+        balance_sim::run(n(1, 1), n(2, 300), &out, n(4, 0));
+        std::process::exit(0);
+    }
     if let Some(i) = args.iter().position(|a| a == "--autoplay") {
         let which = args.get(i + 1).cloned().unwrap_or_else(|| "rome".into());
         let turns = args.get(i + 2).and_then(|t| t.parse().ok()).unwrap_or(LAST_TURN);
@@ -5365,12 +5376,15 @@ fn process_turn(
         let d_vitals = units.get(d_entity).map(|(_, u)| (u.hp, u.level)).unwrap_or((3, 0));
         let a_members = units.get(attack.attacker).map(|(_, u)| u.members()).unwrap_or(1);
         let d_members = units.get(d_entity).map(|(_, u)| u.members()).unwrap_or(1);
-        let outcome = combat::fight(
-            Side { kind: a_type, hp: a_vitals.0, level: a_vitals.1, led: a_led, members: a_members },
-            Side { kind: defending_as(d_type, attack.target, &map), hp: d_vitals.0, level: d_vitals.1, led: d_led, members: d_members },
-            Ground { fortified: dug_in, ..ground_at(attack.target) },
-            &mut rng,
-        );
+        let sim_a = Side { kind: a_type, hp: a_vitals.0, level: a_vitals.1, led: a_led, members: a_members };
+        let sim_d = Side { kind: defending_as(d_type, attack.target, &map), hp: d_vitals.0, level: d_vitals.1, led: d_led, members: d_members };
+        let sim_g = Ground { fortified: dug_in, ..ground_at(attack.target) };
+        let outcome = combat::fight(sim_a, sim_d, sim_g, &mut rng);
+        if combat::LOG_BATTLES.load(std::sync::atomic::Ordering::Relaxed) {
+            let (sa, sd) = combat::strengths(&sim_a, &sim_d, &sim_g);
+            let code = match outcome { Outcome::Won { .. } => 0, Outcome::Lost { .. } => 1, Outcome::Retreated { .. } => 2 };
+            tally.log.push((a_type, sim_d.kind, a_owner, d_owner, code, sim_g.city.is_some(), sa, sd));
+        }
         // Show it: every battle against the player, and others the player can see.
         let ours = d_owner == PLAYER || a_owner == PLAYER;
         if ours || fog.visible.contains(&attack.target) {
