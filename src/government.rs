@@ -218,6 +218,15 @@ impl Government {
 
     /// The government a computer player prefers among those it knows.
     pub fn preferred(tech: &crate::tech::TechState, aggression: f32) -> Government {
+        // GRIND (Civ III mode): Civ III's AI does not pick its government by temperament. It scores
+        // every known government on its economy (Democracy, then Republic, then Communism, then
+        // Monarchy at peace), and a favourite only weighs 9/8; war weariness, modelled elsewhere, is
+        // what pushes a warring Republic down. Fundamentalism is not in Civ III. Source: teemo.dev
+        // civilization-3/systems/ai-personalities ("Choosing a government", Conquests 1.22 code).
+        if crate::unit::civ3_mode() {
+            let order = [Government::Democracy, Government::Republic, Government::Communism, Government::Monarchy, Government::Despotism];
+            return order.into_iter().find(|g| g.available(tech)).unwrap_or(Government::Despotism);
+        }
         let order: &[Government] = if aggression > 0.6 {
             &[Government::Fascism, Government::Fundamentalism, Government::Communism, Government::Feudalism, Government::Monarchy, Government::Republic, Government::Tribalism, Government::Despotism]
         } else {

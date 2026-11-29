@@ -1519,7 +1519,7 @@ pub fn rebuild_panels(
             // Corruption (by distance to a palace and the cities nearer it) and the city's accounts.
             let rule_of = |owner: u32| if owner == PLAYER { gov } else { civs.players.iter().find(|c| c.id == owner).map_or(Government::Despotism, |c| c.government) };
             let land_tiles = map.cells.len().saturating_sub(map.water.len());
-            let corruption = crate::corruption_rates(cities.iter().map(|(c, b, _)| (c, b)), rule_of, &supplies.linked, land_tiles).get(&city.position).copied().unwrap_or(0.0);
+            let corruption = crate::corruption_rates(cities.iter().map(|(c, b, _)| (c, b)), rule_of, &supplies.linked, land_tiles, &crate::commercial_owners(&civs.players)).get(&city.position).copied().unwrap_or(0.0);
             let character = civs.players.iter().find(|c| c.id == city.owner).map(|c| bevy_civ::traits::of(&c.name));
             let (books, _) = crate::city_books(city, buildings, gov, state.rates(), corruption, &wonders, &great, character, &supplies);
             let (extra_food, extra_shields, _) = supplies.yields.get(&city.position).copied().unwrap_or_default();
@@ -1703,7 +1703,7 @@ pub fn rebuild_panels(
                     Building::ALL
                         .into_iter()
                         .filter(|b| b.is_wonder() == wonder_tab && known(b.required_tech()) && !buildings.buildings.contains(b) && (!b.needs_coast() || coastal))
-                        .filter(|b| !wonders.is_taken(*b))
+                        .filter(|b| !bevy_civ::building::taken_for(&wonders, PLAYER, *b))
                         .filter(|b| !b.is_spaceship_part() || (buildings.has(Building::Factory) && space.wants(PLAYER, *b, true)))
                         .filter(|b| b.required_wonder().is_none_or(|w| wonders.built.contains_key(&w)))
                         .filter(|b| b.required_building().is_none_or(|r| buildings.has(r)))
@@ -1763,7 +1763,7 @@ pub fn rebuild_panels(
                 // Culture and the reach of the city's borders.
                 let points = culture.of(city.position);
                 let next = bevy_civ::culture::next_border_step(points).map(|step| format!(" (borders widen at {step})")).unwrap_or_default();
-                let earned = culture.earned(city.position, &buildings.buildings, city.is_capital, state.turn, state.last_turn);
+                let earned = culture.earned(city.position, &buildings.buildings, city.is_capital, state.turn, state.last_turn, (state.start_year, state.years_per_turn));
                 let ours = culture.held_by(city.position, city.owner);
                 let since = if ours < points { format!(" ({ours} earned under its present rulers)") } else { String::new() };
                 p.spawn(label(&art.font_body, format!("Culture: {points}{since}, +{earned} a turn{next}"), 14.0, CREAM));

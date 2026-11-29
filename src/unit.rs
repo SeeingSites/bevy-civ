@@ -241,6 +241,16 @@ impl UnitType {
     /// unique unit costs, needs and upgrades like its base unit; it differs in strength and ability.
     pub fn unique_base(&self) -> Option<UnitType> {
         use UnitType::*;
+        // LOCAL CIV III MODE: Civ III's bases (Hoplite for the Spearman, Immortals for the
+        // Swordsman, and China's slot carries the Rider, which replaces the Knight).
+        if civ3_mode() {
+            match self {
+                Hoplite => return Some(Spearman),
+                ImmortalGuard => return Some(Legion),
+                ChuKoNu => return Some(Knight),
+                _ => {}
+            }
+        }
         Some(match self {
             Praetorian => Legion,
             Hoplite => Phalanx,
@@ -281,6 +291,11 @@ impl UnitType {
     /// The special ability of a unique unit.
     pub fn ability(&self) -> Option<Ability> {
         use UnitType::*;
+        // LOCAL CIV III MODE: Civ III's unique units differ only in stats, except that the War
+        // Elephant needs no strategic resource.
+        if civ3_mode() {
+            return (*self == WarElephant).then_some(Ability::SelfSufficient);
+        }
         Some(match self {
             Praetorian => Ability::Storm,
             Hoplite => Ability::ShieldWall,
@@ -327,6 +342,8 @@ impl UnitType {
         // A unique unit is never ordered by name: a city of its people that trains the ordinary unit
         // turns out the unique one instead.
         !self.is_great_person() && !self.is_raider() && self.unique_base().is_none()
+            // LOCAL CIV III MODE: Civ III has no Phalanx and no generic Immortal.
+            && !(civ3_mode() && matches!(self, UnitType::Immortal | UnitType::Phalanx))
     }
 
     /// Modern raiders: cartel gunmen and insurgents, who rise inside a people's own lands and never
@@ -453,6 +470,10 @@ impl UnitType {
             UnitType::JaguarWarrior => Some(Tech::BronzeWorking),
             UnitType::Praetorian | UnitType::Hoplite | UnitType::Companion | UnitType::Numidian | UnitType::RoyalChariot | UnitType::ImmortalGuard | UnitType::Cataphract | UnitType::GallicSwordsman | UnitType::WarElephant | UnitType::ChuKoNu | UnitType::Samurai | UnitType::Keshik | UnitType::Chasqui | UnitType::Mandekalu | UnitType::AskiaRider | UnitType::Conquistador | UnitType::ManOWar | UnitType::Musketeer | UnitType::Sipahi | UnitType::Cossack | UnitType::Marine | UnitType::Panzer | UnitType::GuardsRifleman | UnitType::Bandeirante | UnitType::LightHorse | UnitType::Mountie | UnitType::Charro | UnitType::Commando | UnitType::BlackHussar | UnitType::Grenzer | UnitType::Bersaglieri => self.unique_base().and_then(|b| b.required_tech()),
             UnitType::Settler | UnitType::Worker | UnitType::Warrior | UnitType::Scout => None,
+            // Civ III mode (BALANCE_CIV3_MODE): Longbowmen with Invention (Engineering with
+            // BALANCE_CIV3_LONGBOW alone).
+            UnitType::Longbowman if civ3_mode() => Some(Tech::Invention),
+            UnitType::Longbowman if civ3_longbow() => Some(Tech::Engineering),
             UnitType::Longbowman => Some(Tech::Monarchy),
             UnitType::Crusader => Some(Tech::Monotheism),
             UnitType::MedievalInfantry => Some(Tech::Feudalism),
@@ -503,6 +524,9 @@ impl UnitType {
     /// Attack, defence and moves, as Civilization III rates them (the units this game has no
     /// counterpart for keep values in proportion).
     pub fn stats(&self) -> (u32, u32, u32) {
+        if let Some(o) = unit_override(*self).or_else(|| civ3_unit(*self)) {
+            return (o.0, o.1, o.2);
+        }
         match self {
             UnitType::Praetorian => (4, 2, 1),
             UnitType::Hoplite => (1, 5, 1),
@@ -597,6 +621,9 @@ impl UnitType {
     }
 
     pub fn cost(&self) -> u32 {
+        if let Some(o) = unit_override(*self).or_else(|| civ3_unit(*self)) {
+            return o.3;
+        }
         if let Some(base) = self.unique_base() {
             return base.cost();
         }
@@ -623,7 +650,7 @@ impl UnitType {
             UnitType::MechInfantry => 110,
             UnitType::ModernArmor => 150,
             UnitType::Scout => 10,
-            UnitType::Longbowman => 30,
+            UnitType::Longbowman => if civ3_longbow() { 40 } else { 30 },
             UnitType::Galleon => 40,
             UnitType::Submarine => 100,
             UnitType::Engineers => 30,
@@ -874,7 +901,7 @@ impl UnitType {
         if self.ability() == Some(Ability::ShieldWall) {
             return true;
         }
-        *self == UnitType::Pikeman
+        *self == UnitType::Pikeman && !civ3_mode()
     }
 
     /// A fast unit (two moves or more): on land it may pull back from a losing fight against a
@@ -898,7 +925,7 @@ impl UnitType {
             Galley => Caravel,
             Caravel => Galleon,
             Galleon => Transport,
-            Spearman => Phalanx,
+            Spearman => if civ3_mode() { Pikeman } else { Phalanx },
             Phalanx => Pikeman,
             Legion | Immortal => MedievalInfantry,
             Pikeman | MedievalInfantry => Musketman,
@@ -949,6 +976,17 @@ impl UnitType {
     pub fn bombard(&self) -> Option<(u32, i32, u32)> {
         if let Some(base) = self.unique_base() {
             return base.bombard();
+        }
+        // GRIND (Civ III mode): Civ III bombard strength, range and rate of fire for ships and the Bomber.
+        if civ3_mode() {
+            match self {
+                UnitType::Frigate => return Some((3, 1, 2)),
+                UnitType::Ironclad => return Some((6, 1, 2)),
+                UnitType::Destroyer => return Some((6, 1, 2)),
+                UnitType::Battleship => return Some((8, 2, 2)),
+                UnitType::Bomber => return Some((12, 1, 3)),
+                _ => {}
+            }
         }
         match self {
             UnitType::Catapult => Some((4, 1, 1)),
@@ -1286,4 +1324,88 @@ mod army_tests {
         assert_eq!((army.members(), army.max_hp(), army.hp), (4, 12, 11));
         assert!(!army.take_into_army(&units[4], army_capacity(true, false)), "full");
     }
+}
+
+// LOCAL BALANCE-SIM HOOK (not upstream): unit stats from a data pack, (attack, defence, moves, cost).
+static UNIT_OVERRIDES: std::sync::OnceLock<std::sync::RwLock<std::collections::HashMap<UnitType, (u32, u32, u32, u32)>>> = std::sync::OnceLock::new();
+fn unit_override(kind: UnitType) -> Option<(u32, u32, u32, u32)> {
+    let map = UNIT_OVERRIDES.get_or_init(Default::default).read().ok()?;
+    if map.is_empty() { None } else { map.get(&kind).copied() }
+}
+pub fn define_unit(kind: UnitType, stats: (u32, u32, u32, u32)) {
+    UNIT_OVERRIDES.get_or_init(Default::default).write().unwrap().insert(kind, stats);
+}
+impl UnitType {
+    /// The unit type whose Rust name or display name is `name`.
+    pub fn from_name(name: &str) -> Option<UnitType> {
+        UnitType::ALL.iter().copied().find(|u| format!("{u:?}").eq_ignore_ascii_case(name) || u.name().eq_ignore_ascii_case(name))
+    }
+}
+
+/// A/B switch (BALANCE_CIV3_LONGBOW=1, implied by Civ III mode): Civ III's Longbowman cost (40) and a
+/// later tech (Invention in Civ III mode, Engineering with this switch alone). The Chu-ko-nu inherits
+/// both from its base.
+fn civ3_longbow() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| switch("BALANCE_CIV3_LONGBOW") || civ3_mode())
+}
+
+/// An A/B environment switch (`BALANCE_*`): on only when set to `1` or `true`.
+pub fn switch(name: &str) -> bool {
+    matches!(std::env::var(name).as_deref(), Ok("1") | Ok("true"))
+}
+
+/// Civ III mode (BALANCE_CIV3_MODE=1): every Civ III-faithful switch at once (see docs/CIV3_MODE.md).
+/// Off by default, and never on in the browser (no environment there).
+pub fn civ3_mode() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| switch("BALANCE_CIV3_MODE"))
+}
+
+/// Civ III (Conquests) attack, defence, moves and cost for the units whose repo values differ: land
+/// units, unique units, and ships and aircraft too (https://civilization.fandom.com/wiki/List_of_units_in_Civ3).
+/// Guns keep the repo's values, since this game models bombardment separately.
+fn civ3_unit(kind: UnitType) -> Option<(u32, u32, u32, u32)> {
+    if !civ3_mode() {
+        return None;
+    }
+    use UnitType::*;
+    Some(match kind {
+        Horseman => (2, 1, 2, 30),
+        WarChariot => (1, 1, 2, 20),
+        Knight => (4, 3, 2, 70),
+        Pikeman => (1, 3, 1, 30),
+        Longbowman => (4, 1, 1, 40),
+        Musketman => (2, 4, 1, 60),
+        Rifleman => (4, 6, 1, 80),
+        Infantry => (6, 10, 1, 90),
+        Cavalry => (6, 3, 3, 80),
+        ModernArmor => (24, 16, 3, 120),
+        // Unique units of the eight peoples, as Civ III rates them.
+        Praetorian => (3, 3, 1, 30),
+        ImmortalGuard => (4, 2, 1, 30),
+        Hoplite => (1, 3, 1, 20),
+        // MODERN: Mexico plays as Civ III's Aztecs; the Jaguar Warrior is 1/1/2 for 15 (teemo.dev units/jaguar-warrior).
+        JaguarWarrior => (1, 1, 2, 15),
+        ChuKoNu => (4, 3, 3, 70),
+        RoyalChariot => (2, 1, 2, 20),
+        Samurai => (4, 4, 2, 70),
+        WarElephant => (4, 3, 2, 70),
+        ManOWar => (4, 2, 5, 65),
+        // GRIND: Civ III ships and aircraft (List_of_units_in_Civ3: cost, A/D/M). Aircraft 'moves' here are
+        // the operational range (Civ III Fighter 6, Bomber 10); the Bomber keeps an attack value because
+        // this game resolves an air strike as an attack (Civ III: attack 0, bombard 12).
+        Galley => (1, 1, 3, 30),
+        Frigate => (2, 2, 5, 60),
+        Galleon => (1, 2, 4, 50),
+        Ironclad => (5, 6, 3, 90),
+        Destroyer => (12, 8, 8, 120),
+        Battleship => (18, 12, 5, 200),
+        Carrier => (1, 8, 7, 180),
+        Submarine => (8, 4, 4, 100),
+        Transport => (1, 2, 6, 100),
+        Fighter => (4, 2, 6, 80),
+        Bomber => (12, 2, 10, 100),
+        _ => return None,
+    })
 }

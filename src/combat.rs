@@ -86,6 +86,9 @@ impl Ground {
     }
 }
 
+/// Whether `BattleTally::log` records every battle (only the balance harness turns it on).
+pub static LOG_BATTLES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// A running count of the battles fought between the peoples' turns (for the autoplay report).
 #[derive(bevy::prelude::Resource, Default, Clone, Debug)]
 pub struct BattleTally {
@@ -101,6 +104,9 @@ pub struct BattleTally {
     pub bombardments: u32,
     /// Hit points knocked off by bombardment.
     pub shelled: u32,
+    /// Balance harness only (`LOG_BATTLES`): every land/sea/air battle as
+    /// (attacker, defender, attacker owner, defender owner, outcome 0 won/1 lost/2 retreated, in a city, attack, defence).
+    pub log: Vec<(UnitType, UnitType, u32, u32, u8, bool, f32, f32)>,
 }
 
 /// How a battle ended, with what each side has left.

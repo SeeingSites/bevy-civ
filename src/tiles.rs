@@ -32,6 +32,8 @@ pub fn tile_yield(terrain: Terrain, improvements: &[Improvement], resource: Opti
         Terrain::Grassland => (2, 0, 0),
         Terrain::Plains => (1, 1, 0),
         Terrain::Desert => (0, 1, 0),
+        // GRIND (Civ III mode): Civ III Hills yield 1 food and 1 shield (https://civilization.fandom.com/wiki/Terrain_(Civ3)).
+        Terrain::Hills if crate::unit::civ3_mode() => (1, 1, 0),
         Terrain::Hills => (1, 0, 0),
         Terrain::Mountain => (0, 1, 0),
         Terrain::Forest => (1, 2, 0),
