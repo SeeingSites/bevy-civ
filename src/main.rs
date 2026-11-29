@@ -997,7 +997,6 @@ fn main() {
             }
         }
     }
-    // `--autoplay [scenario] [turns]`: a whole game between computer players, without a window.
     // `--balance-sim <games> <turns> <out_dir> <first_seed_index>` (the Civ III mode experiment's
     // harness, src/balance_sim.rs; only with `--features balance-sim`).
     #[cfg(feature = "balance-sim")]
@@ -1007,6 +1006,7 @@ fn main() {
         balance_sim::run(n(1, 1), n(2, 300), &out, n(4, 0));
         std::process::exit(0);
     }
+    // `--autoplay [scenario] [turns]`: a whole game between computer players, without a window.
     if let Some(i) = args.iter().position(|a| a == "--autoplay") {
         let which = args.get(i + 1).cloned().unwrap_or_else(|| "rome".into());
         let turns = args.get(i + 2).and_then(|t| t.parse().ok()).unwrap_or(LAST_TURN);
@@ -1205,6 +1205,16 @@ fn setup_world(
         })
         .collect();
     *tech = TechState::knowing(&defs[0].techs).costing(scenario.research_cost).capped(scenario.allowed_techs());
+    // LOCAL CIV III MODE: every new game starts from a clean slate, with Civ III's starting techs.
+    if bevy_civ::unit::civ3_mode() {
+        bevy_civ::traits::civ3_reset();
+        HISTOGRAPH.lock().unwrap().clear();
+        for civ in civs.players.iter_mut() {
+            for t in bevy_civ::traits::civ3_start_techs(&bevy_civ::traits::of(&civ.name)) {
+                civ.tech.learn(t);
+            }
+        }
+    }
 
     // Every starting city's land: the tiles within two of it that are nearer to it than to any other.
     let sites: Vec<Hex> = defs.iter().flat_map(|d| d.cities.iter().map(|c| scenario::offset_to_hex(c.col, c.row))).collect();
@@ -1461,6 +1471,14 @@ fn developed_buildings(pop: u32, coastal: bool, knows: impl Fn(Tech) -> bool) ->
     built
 }
 
+/// LOCAL CIV III MODE: the peoples with the Commercial trait (Civ III: their optimal city count is 25% higher).
+pub fn commercial_owners(players: &[bevy_civ::ai::Civ]) -> HashSet<u32> {
+    if !bevy_civ::unit::civ3_mode() {
+        return HashSet::new();
+    }
+    players.iter().filter(|c| bevy_civ::traits::of(&c.name).has(bevy_civ::traits::Trait::Commercial)).map(|c| c.id).collect()
+}
+
 /// The share of its trade every city loses to corruption this turn (see
 /// `bevy_civ::economy::corruption`): `government` gives each people's government, `linked` the cities
 /// joined to their capital by road or harbour, `land_tiles` the size of the world's land.
@@ -1469,6 +1487,7 @@ pub fn corruption_rates<'a>(
     government: impl Fn(u32) -> Government,
     linked: &HashSet<Hex>,
     land_tiles: usize,
+    commercial: &HashSet<u32>,
 ) -> HashMap<Hex, f32> {
     let list: Vec<(&City, &CityBuildings)> = cities.collect();
     let palace = |c: &City, b: &CityBuildings| c.is_capital || b.has(Building::ForbiddenPalace);
@@ -1479,7 +1498,7 @@ pub fn corruption_rates<'a>(
         .map(|(c, b)| {
             let standing = standings.get(&c.position).copied().unwrap_or_default();
             // LOCAL CIV III MODE: Commercial raises the optimal city number by 25%.
-            let optimal = if bevy_civ::traits::COMMERCIAL_OWNERS.with(|s| s.borrow().contains(&c.owner)) { (optimal * 5).div_ceil(4) } else { optimal };
+            let optimal = if commercial.contains(&c.owner) { (optimal * 5).div_ceil(4) } else { optimal };
             (c.position, bevy_civ::economy::corruption(government(c.owner), standing, optimal, &b.buildings, palace(c, b), linked.contains(&c.position)))
         })
         .collect()
@@ -2219,8 +2238,6 @@ fn stow_cargo(mut units: Query<(Entity, &mut Unit)>, map: Res<MapData>, mut log:
     }
 }
 
-/// A unit's moves for a turn: its own speed, plus what the Lighthouse and Magellan's add to ships.
-/// (Troops aboard a ship keep their own moves, for going ashore.)
 /// GRIND (Civ III mode): an attacker with moves to spare falls back to the tile it came from, unless an enemy stands there.
 fn withdraw(units: &mut Query<(Entity, &mut Unit)>, attack: &bevy_civ::ai::AiAttack, dead: &HashSet<Entity>, owner: u32) {
     let Some(to) = attack.withdraw else { return };
@@ -2232,6 +2249,8 @@ fn withdraw(units: &mut Query<(Entity, &mut Unit)>, attack: &bevy_civ::ai::AiAtt
     }
 }
 
+/// A unit's moves for a turn: its own speed, plus what the Lighthouse and Magellan's add to ships.
+/// (Troops aboard a ship keep their own moves, for going ashore.)
 fn moves_per_turn(unit_type: UnitType, _at: Hex, _map: &MapData, sea_bonus: u32) -> u32 {
     unit_type.stats().2 + if unit_type.domain() == Domain::Sea { sea_bonus } else { 0 }
 }
@@ -4072,6 +4091,7 @@ fn process_turn(
         |owner| governments.get(&owner).copied().unwrap_or_default(),
         &supplies.linked,
         map.cells.len().saturating_sub(map.water.len()),
+        &commercial_owners(&civs.players),
     );
     // Each people's rates this turn: the player's as set, computer players' as they chose last turn.
     let rates_of: HashMap<u32, bevy_civ::economy::Rates> = civs
@@ -4142,7 +4162,6 @@ fn process_turn(
     let characters: HashMap<u32, bevy_civ::traits::Character> = civs.players.iter().map(|c| (c.id, bevy_civ::traits::of(&c.name))).collect();
     if bevy_civ::unit::civ3_mode() {
         let has = |t| characters.iter().filter(|(_, c)| c.has(t)).map(|(o, _)| *o).collect::<HashSet<u32>>();
-        bevy_civ::traits::COMMERCIAL_OWNERS.with(|s| *s.borrow_mut() = has(bevy_civ::traits::Trait::Commercial));
         INDUSTRIOUS_OWNERS.with(|s| *s.borrow_mut() = has(bevy_civ::traits::Trait::Industrious));
         bevy_civ::traits::SEAFARING_OWNERS.with(|s| *s.borrow_mut() = has(bevy_civ::traits::Trait::Seafaring));
     }
@@ -4473,7 +4492,7 @@ fn process_turn(
 
         // A wonder finished elsewhere can no longer be built; the work done is kept for the next project.
         if let Some(ProductionItem::Building(wonder)) = city.production_queue.clone() {
-            if wonder.is_wonder() && wonders.is_taken(wonder) {
+            if wonder.is_wonder() && bevy_civ::building::taken_for(&wonders, city.owner, wonder) {
                 if mine {
                     log.push(format!("{} must stop work on the {}: it has been built elsewhere. Its {} shields go to the next project.", city.name, wonder.name(), city.production_progress));
                 }
@@ -4511,7 +4530,7 @@ fn process_turn(
                     // Keep computer players from flooding the map.
                     let owned = city_counts.get(&city.owner).copied().unwrap_or(1);
                     // A militaristic people supports one more unit a city (see `Trait::Militaristic`).
-                    let cap = governor::army_cap(owned) + if character.is_some_and(|c| c.has(bevy_civ::traits::Trait::Militaristic)) && std::env::var("BALANCE_NO_MIL_SUPPORT").is_err() { owned } else { 0 };
+                    let cap = governor::army_cap(owned) + if character.is_some_and(|c| c.has(bevy_civ::traits::Trait::Militaristic)) && !bevy_civ::unit::switch("BALANCE_NO_MIL_SUPPORT") { owned } else { 0 };
                     let at_cap = !mine && ut.is_army() && army_sizes.get(&city.owner).copied().unwrap_or(0) >= cap;
                     if !at_cap {
                         let trained = spawn_unit(&mut commands, city.position, ut, city.owner);
@@ -4642,7 +4661,7 @@ fn process_turn(
             while !city.queue.is_empty() {
                 let next = city.queue.remove(0);
                 let possible = match &next {
-                    ProductionItem::Building(b) => !buildings.has(*b) && !(b.is_wonder() && wonders.is_taken(*b)),
+                    ProductionItem::Building(b) => !buildings.has(*b) && !(b.is_wonder() && bevy_civ::building::taken_for(&wonders, city.owner, *b)),
                     ProductionItem::Unit(_) => true,
                 };
                 if possible {
@@ -4677,7 +4696,7 @@ fn process_turn(
         }
 
         // Culture accrues whatever the city's mood.
-        let earned = culture.earned(city.position, &buildings.buildings, city.is_capital, state.turn, state.last_turn);
+        let earned = culture.earned(city.position, &buildings.buildings, city.is_capital, state.turn, state.last_turn, (state.start_year, state.years_per_turn));
         culture.add(city.position, owner, earned + if wonders.owns(owner, Building::Eiffel) { 2 } else { 0 });
 
         // Great-person points; a birth appears in the city. Computer players put theirs to work at once.
@@ -4746,7 +4765,7 @@ fn process_turn(
                 };
                 // The unit just trained (if any) now holds the city.
                 let view = governor::CityView { built: governed_buildings(&buildings), defended: view.defended || just_trained, ..view };
-                if std::env::var("BALANCE_OWN_ROSTER").is_ok() {
+                if bevy_civ::unit::switch("BALANCE_OWN_ROSTER") {
                     governor::OWN_UNIQUE.with(|c| c.set(character.map(|ch| ch.unique)));
                 }
                 let next = governor::choose(&view, &civ_view, &supplies, &mut rng);
@@ -5082,10 +5101,11 @@ fn process_turn(
     // Battlefield Medicine: its people's troops heal faster in the field.
     let medics: HashSet<u32> = cities.iter().filter(|(_, b, _)| b.has(Building::BattlefieldMedicine)).map(|(c, _, _)| c.owner).collect();
     for (_, mut unit) in &mut units {
-        // LOCAL CIV III MODE: Industrious workers work 50% faster (Conquests): a fresh job of n turns takes ceil(n/1.5).
+        // LOCAL CIV III MODE: Industrious workers work 50% faster (Conquests): a fresh job of n turns takes n/1.5
+        // turns, rounded down and at least one (so Engineers' two-turn job is quicker too).
         if bevy_civ::unit::civ3_mode() && unit.build_turns_left == Some(unit.unit_type.build_turns()) && INDUSTRIOUS_OWNERS.with(|s| s.borrow().contains(&unit.owner)) {
             let n = unit.unit_type.build_turns();
-            unit.build_turns_left = Some((n * 2).div_ceil(3));
+            unit.build_turns_left = Some((n * 2 / 3).max(1));
         }
         if let Some(done) = unit.process_build() {
             if let Some(mut tile) = tiles.iter_mut().find(|t| t.coord == unit.position) {
@@ -6069,7 +6089,7 @@ fn process_turn(
         let peoples = civs.players.iter().filter(|c| observer.is_none() || c.id != PLAYER).count();
         // LOCAL A/B (BALANCE_CIV3_DOM=1): Civ III's 66% of land and 66% of population, with cities as
         // the land proxy (no turn floor; the 10-turn hold stays).
-        let civ3_dom = std::env::var("BALANCE_CIV3_DOM").is_ok();
+        let civ3_dom = bevy_civ::unit::switch("BALANCE_CIV3_DOM");
         // GRIND (Civ III mode): 66% of the world's land tiles inside one's borders and 66% of its
         // population, counted on current holdings, winning at once (Victory (Civ3); rules data 66/66).
         let civ3_land = bevy_civ::unit::civ3_mode();
@@ -6106,7 +6126,7 @@ fn process_turn(
     let (dominance, turn_now, fixed_end) = (state.dominance, state.turn, state.fixed_end);
     // A scenario of history is won by conquest, or at its end by its objective cities.
     // Civ III mode (BALANCE_CIV3_MODE) wins domination at once; BALANCE_CIV3_DOM drops the turn floor.
-    let earliest = if std::env::var("BALANCE_CIV3_DOM").is_ok() { 0 } else { DOMINATION_EARLIEST };
+    let earliest = if bevy_civ::unit::switch("BALANCE_CIV3_DOM") { 0 } else { DOMINATION_EARLIEST };
     let hold = if bevy_civ::unit::civ3_mode() { 1 } else { DOMINATION_HOLD };
     let dominant = |o: u32| !fixed_end && dominance.0 == o && dominance.1 >= hold && turn_now >= earliest;
     // At the end of a scenario of history: the side (with its allies) that has gained most in
@@ -6129,7 +6149,7 @@ fn process_turn(
     if observer.is_some() {
         if bevy_civ::unit::civ3_mode() {
             let mut h = HISTOGRAPH.lock().unwrap();
-            for c in civs.players.iter().filter(|c| !c.is_human) {
+            for c in civs.players.iter().filter(|c| !c.is_human && !c.eliminated) {
                 *h.entry(c.id).or_default() += u64::from(rival_score(c, &cities, &objectives));
             }
         }
@@ -6155,7 +6175,7 @@ fn process_turn(
         } else if state.turn >= state.last_turn && bevy_civ::unit::civ3_mode() {
             // LOCAL CIV III MODE: at the time limit the histograph decides: the highest score averaged over the game.
             let h = HISTOGRAPH.lock().unwrap();
-            let best = civs.players.iter().filter(|c| !c.is_human).map(|c| (h.get(&c.id).copied().unwrap_or(0) / u64::from(state.turn.max(1)), c.name.clone())).max_by_key(|(s, _)| *s);
+            let best = civs.players.iter().filter(|c| !c.is_human && !c.eliminated).map(|c| (h.get(&c.id).copied().unwrap_or(0) / u64::from(state.turn.max(1)), c.name.clone())).max_by_key(|(s, _)| *s);
             best.map(|(s, name)| format!("Score victory for {name} (average {s}) at the turn limit."))
         } else if state.turn >= state.last_turn {
             let best = civs.players.iter().filter(|c| c.id != PLAYER).map(|c| (rival_score(c, &cities, &objectives), c.name.clone())).max_by_key(|(s, _)| *s);

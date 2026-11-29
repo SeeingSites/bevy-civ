@@ -774,12 +774,20 @@ mod finance_tests {
 pub fn civ3_space() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // GRIND: folded into Civ III mode (BALANCE_CIV3_SPACE still works on its own).
-    *ON.get_or_init(|| std::env::var_os("BALANCE_CIV3_SPACE").is_some() || crate::unit::civ3_mode())
+    *ON.get_or_init(|| crate::unit::switch("BALANCE_CIV3_SPACE") || crate::unit::civ3_mode())
 }
 
 /// LOCAL CIV III MODE: the Apollo Program is a Small Wonder in Civ III (each people builds its own;
 /// https://civilization.fandom.com/wiki/Apollo_Program_(Civ3)). Owners that have built one.
 pub static CIV3_APOLLO: std::sync::Mutex<std::collections::BTreeSet<u32>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+/// Whether `wonder` counts as taken for `owner`'s cities: in Civ III mode the Apollo Program is per people
+/// (taken only if `owner` built one), otherwise the world's wonder is taken once anyone has built it.
+pub fn taken_for(wonders: &WorldWonders, owner: u32, wonder: Building) -> bool {
+    if wonder == Building::Apollo && crate::unit::civ3_mode() {
+        return CIV3_APOLLO.lock().unwrap().contains(&owner);
+    }
+    wonders.is_taken(wonder)
+}
 /// The wonders `owner` may treat as taken: in Civ III mode the Apollo Program counts only if `owner` built one.
 pub fn civ3_wonders_view(owner: u32, taken: &std::collections::HashSet<Building>) -> std::collections::HashSet<Building> {
     let mut v = taken.clone();

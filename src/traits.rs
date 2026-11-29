@@ -135,7 +135,7 @@ impl Character {
             let com = n(Trait::Commercial) * if size >= 13 { 3 } else if size >= 7 { 2 } else { 0 };
             return (n(Trait::Agricultural), ind, com, 0);
         }
-        if std::env::var("BALANCE_CIV3_TRAITS").is_err() {
+        if !crate::unit::switch("BALANCE_CIV3_TRAITS") {
             return self.city_bonus();
         }
         let n = |t: Trait| u32::from(self.has(t));
@@ -325,8 +325,6 @@ pub fn civ3_cheap(ch: &Character, b: Building) -> bool {
 thread_local! {
     /// The character of the people whose city is producing (set around `City::process_production`).
     pub static PRODUCING: std::cell::Cell<Option<Character>> = const { std::cell::Cell::new(None) };
-    /// Owners whose optimal city number is 25% higher (Commercial in Civ III mode).
-    pub static COMMERCIAL_OWNERS: std::cell::RefCell<std::collections::HashSet<u32>> = std::cell::RefCell::new(Default::default());
 }
 /// A building's cost for the people now producing it (half for its trait buildings in Civ III mode).
 pub fn building_cost(b: Building) -> u32 {

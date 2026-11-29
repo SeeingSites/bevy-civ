@@ -176,11 +176,14 @@ impl CultureLedger {
         turn.saturating_sub(since)
     }
 
-    /// Culture a city earns each turn now (see [`per_turn`]), in a game of `last_turn` turns.
-    pub fn earned(&self, city: Hex, buildings: &[Building], capital: bool, turn: u32, last_turn: u32) -> u32 {
+    /// Culture a city earns each turn now (see [`per_turn`]), in a game of `last_turn` turns on the
+    /// calendar `(start_year, years_per_turn)` (see `theme::game_year`).
+    pub fn earned(&self, city: Hex, buildings: &[Building], capital: bool, turn: u32, last_turn: u32, calendar: (i32, i32)) -> u32 {
         if crate::unit::civ3_mode() {
-            // LOCAL CIV III MODE: culture doubles once a building has stood 1,000 years on Civ III's calendar.
-            return per_turn(buildings, capital, |b| civ3_year(turn) - civ3_year(turn - self.age(city, b, turn)), 1_000);
+            // LOCAL CIV III MODE: culture doubles once a building has stood 1,000 years of the game's calendar.
+            let (start, per_turn_years) = calendar;
+            let year = |t: u32| crate::theme::game_year(start, per_turn_years, t, last_turn);
+            return per_turn(buildings, capital, |b| (year(turn) - year(turn.saturating_sub(self.age(city, b, turn)))).max(0) as u32, 1_000);
         }
         per_turn(buildings, capital, |b| self.age(city, b, turn), historic_after(last_turn))
     }
@@ -247,10 +250,10 @@ mod tests {
         assert_eq!(ledger.age(city, Building::Colosseum, 110), 110, "standing since the start");
         assert_eq!(historic_after(400), 100);
         // The Temple has stood 100 turns: double; the Library not yet.
-        assert_eq!(ledger.earned(city, &[Building::Temple, Building::Library], false, 110, 400), 2 * 2 + 3);
+        assert_eq!(ledger.earned(city, &[Building::Temple, Building::Library], false, 110, 400, (0, 0)), 2 * 2 + 3);
         // Rebuilt, a building starts again.
         ledger.record(city, Building::Temple, 105);
-        assert_eq!(ledger.earned(city, &[Building::Temple, Building::Library], false, 110, 400), 2 + 3);
+        assert_eq!(ledger.earned(city, &[Building::Temple, Building::Library], false, 110, 400, (0, 0)), 2 + 3);
     }
 
     #[test]
@@ -316,17 +319,3 @@ mod tests {
     }
 }
 
-/// LOCAL CIV III MODE: years since 4000 BC at the start of `turn` on Civ III's calendar (50 years a
-/// turn for turns 1-25, 40 to 50, 25 to 90, 20 to 140, 10 to 240, 5 to 340, 2 to 440, then 1;
-/// 540 turns reach 2050 AD; https://teemo.dev/game-design/civilization-3/systems/turn-structure-and-calendar/).
-pub fn civ3_year(turn: u32) -> u32 {
-    const SEG: [(u32, u32); 7] = [(25, 50), (25, 40), (40, 25), (50, 20), (100, 10), (100, 5), (100, 2)];
-    let mut left = turn;
-    let mut years = 0;
-    for (n, y) in SEG {
-        let k = left.min(n);
-        years += k * y;
-        left -= k;
-    }
-    years + left
-}

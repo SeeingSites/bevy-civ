@@ -10,9 +10,9 @@ teemo.dev's Civ III notes).
 | Variable | What it turns on |
 | --- | --- |
 | `BALANCE_CIV3_MODE=1` | Everything below marked "mode" (`unit::civ3_mode()`); the harness also sets the five A/B switches that follow |
-| `BALANCE_CIV3_TRAITS=1` | Civ III city-centre trait yields: Industrious +1 shield at size 13+, Commercial +2 commerce at 7-12, +3 at 13+ (`Character::city_bonus_sized`) |
+| `BALANCE_CIV3_TRAITS=1` | Civ III city-centre trait yields: Industrious +1 shield at size 13+, Commercial +1 commerce at 7-12 and +2 at 13+; Scientific keeps its +1 science (`Character::city_bonus_sized`). Mode uses Commercial +2 at 7-12 and +3 at 13+ |
 | `BALANCE_NO_MIL_SUPPORT=1` | Militaristic peoples lose the extra free unit per city |
-| `BALANCE_CIV3_DOM=1` | Domination by 2/3 of the cities and 2/3 of the population, no turn floor |
+| `BALANCE_CIV3_DOM=1` | Domination by 2/3 of the cities (at least 5) and 2/3 of the population, with no turn floor; the 10-turn hold stays |
 | `BALANCE_CIV3_LONGBOW=1` | Longbowman cost 40 and a later technology (Engineering; Invention in mode) |
 | `BALANCE_OWN_ROSTER=1` | City governors score a unique unit by its own stats |
 | `BALANCE_CIV3_SPACE=1` | Spaceship parts scaled to Civ III's 3,200 shields (implied by mode) |

@@ -498,7 +498,7 @@ pub fn generate_random(template: &Scenario, player: usize, map_size: usize, peop
             let spots: Vec<(i32, i32)> = neighbours(*col, *row).into_iter().filter(|(c, r)| land(&grid, *c, *r)).collect();
             civ.cities = vec![CityDef { name: capital, col: *col, row: *row, pop: 1, capital: true }];
             // LOCAL CIV III MODE: Civ III starts with a Settler (the founded capital here) and a Worker.
-            let start: &[&str] = if std::env::var_os("BALANCE_CIV3_MODE").is_some() { &["Worker"] } else { &["Settler", "Worker", "Warrior"] };
+            let start: &[&str] = if bevy_civ::unit::switch("BALANCE_CIV3_MODE") { &["Worker"] } else { &["Settler", "Worker", "Warrior"] };
             civ.units = start
                 .iter()
                 .enumerate()

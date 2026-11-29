@@ -1347,19 +1347,24 @@ impl UnitType {
 /// both from its base.
 fn civ3_longbow() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("BALANCE_CIV3_LONGBOW").is_some() || civ3_mode())
+    *ON.get_or_init(|| switch("BALANCE_CIV3_LONGBOW") || civ3_mode())
+}
+
+/// An A/B environment switch (`BALANCE_*`): on only when set to `1` or `true`.
+pub fn switch(name: &str) -> bool {
+    matches!(std::env::var(name).as_deref(), Ok("1") | Ok("true"))
 }
 
 /// Civ III mode (BALANCE_CIV3_MODE=1): every Civ III-faithful switch at once (see docs/CIV3_MODE.md).
 /// Off by default, and never on in the browser (no environment there).
 pub fn civ3_mode() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("BALANCE_CIV3_MODE").is_some())
+    *ON.get_or_init(|| switch("BALANCE_CIV3_MODE"))
 }
 
-/// Civ III (Conquests) attack, defence, moves and cost for the land units whose repo values differ
-/// (https://civilization.fandom.com/wiki/List_of_units_in_Civ3). Guns and ships keep the repo's
-/// values, since this game models bombardment separately.
+/// Civ III (Conquests) attack, defence, moves and cost for the units whose repo values differ: land
+/// units, unique units, and ships and aircraft too (https://civilization.fandom.com/wiki/List_of_units_in_Civ3).
+/// Guns keep the repo's values, since this game models bombardment separately.
 fn civ3_unit(kind: UnitType) -> Option<(u32, u32, u32, u32)> {
     if !civ3_mode() {
         return None;

@@ -30,15 +30,30 @@ use crate::{EndTurnNow, GameState, Observer};
 
 const STRATEGIES: [(&str, Option<f32>); 4] = [("hawk", Some(0.9)), ("builder", Some(0.4)), ("dove", Some(0.1)), ("native", None)];
 
+/// Writes one output file; an error is reported and ends the run with a failure.
+fn save(path: String, data: impl AsRef<[u8]>) {
+    if let Err(e) = std::fs::write(&path, data) {
+        eprintln!("cannot write {path}: {e}");
+        std::process::exit(1);
+    }
+}
+
 pub fn run(games: u32, turns: u32, out: &str, first: u32) {
     bevy_civ::combat::LOG_BATTLES.store(true, std::sync::atomic::Ordering::Relaxed);
     // LOCAL CIV III MODE: one switch turns on every Civ III-faithful A/B switch as well.
-    if std::env::var_os("BALANCE_CIV3_MODE").is_some() {
+    if bevy_civ::unit::switch("BALANCE_CIV3_MODE") {
         for k in ["BALANCE_CIV3_TRAITS", "BALANCE_NO_MIL_SUPPORT", "BALANCE_CIV3_DOM", "BALANCE_CIV3_LONGBOW", "BALANCE_OWN_ROSTER"] {
             std::env::set_var(k, "1");
         }
     }
-    std::fs::create_dir_all(out).ok();
+    if let Err(e) = std::fs::create_dir_all(out) {
+        eprintln!("cannot create {out}: {e}");
+        std::process::exit(1);
+    }
+    if std::env::var_os("BALANCE_FACTIONS").is_some() && std::env::var("BALANCE_MATCH").map_or(true, |m| m.split(',').count() != 2) {
+        eprintln!("BALANCE_FACTIONS needs BALANCE_MATCH=A,B naming two factions");
+        std::process::exit(2);
+    }
     for g in first..first + games {
         let started = Instant::now();
         play(g, turns, out);
@@ -78,7 +93,7 @@ fn play(g: u32, turns: u32, out: &str) {
     // BALANCE_SHUFFLE=1: a random people takes the first seat and the seats (turn order) are shuffled,
     // so identity, seat and start position are independent. Without it, the template's first people
     // (Rome) always plays, from seat 1, as the player's people does in a real game.
-    let shuffle = std::env::var_os("BALANCE_SHUFFLE").is_some();
+    let shuffle = bevy_civ::unit::switch("BALANCE_SHUFFLE");
     // BALANCE_FACTIONS=<pack.json> BALANCE_MATCH=A,B: a 1-v-1 between two peoples defined by data
     // (traits, unique unit, AI personality, unit stats), seats alternating by game index.
     let pack: Option<serde_json::Value> = std::env::var("BALANCE_FACTIONS").ok().map(|p| serde_json::from_str(&std::fs::read_to_string(p).expect("pack")).expect("pack json"));
@@ -87,7 +102,7 @@ fn play(g: u32, turns: u32, out: &str) {
     let map_size = if pack.is_some() { (g % 2) as usize } else { map_size };
     // BALANCE_SWEEP=1: peoples 2..=8 every game in turn, map size steps every 7 games, and every
     // people gets an aggression level drawn from AGG_LEVELS (independent of who it is).
-    let sweep = std::env::var_os("BALANCE_SWEEP").is_some();
+    let sweep = bevy_civ::unit::switch("BALANCE_SWEEP");
     let peoples = if sweep { 2 + (g % 7) as usize } else { peoples };
     // A five-people roster cycles 2..=5 instead of 2..=8.
     let peoples = if sweep && template.civs.len() < 8 { 2 + (g as usize % (template.civs.len() - 1)) } else { peoples };
@@ -196,16 +211,6 @@ fn play(g: u32, turns: u32, out: &str) {
     if let Err(e) = app.world_mut().run_system_once(crate::setup_world) {
         eprintln!("setup failed: {e}");
         return;
-    }
-    if bevy_civ::unit::civ3_mode() {
-        bevy_civ::traits::civ3_reset();
-        crate::HISTOGRAPH.lock().unwrap().clear();
-        let mut civs = app.world_mut().resource_mut::<bevy_civ::ai::Civilizations>();
-        for civ in civs.players.iter_mut() {
-            for t in bevy_civ::traits::civ3_start_techs(&bevy_civ::traits::of(&civ.name)) {
-                civ.tech.researched.insert(t);
-            }
-        }
     }
     app.update();
     // Bonus resources within 2 of each capital.
@@ -345,12 +350,12 @@ fn play(g: u32, turns: u32, out: &str) {
         "leader_by_turn": leaders, "civs": civ_json, "names": names,
         "apollo": apollo, "ships": ships, "factories": factories,
     });
-    std::fs::write(format!("{out}/game_{g:03}.json"), serde_json::to_string_pretty(&summary).unwrap()).ok();
-    std::fs::write(format!("{out}/turns_{g:03}.csv"), csv).ok();
+    save(format!("{out}/game_{g:03}.json"), serde_json::to_string_pretty(&summary).unwrap());
+    save(format!("{out}/turns_{g:03}.csv"), csv);
     let mut b = String::from("game,attacker,defender,a_owner,d_owner,outcome,in_city,attack,defence\n");
     for x in &tally.log {
         let _ = writeln!(b, "{g},{},{},{},{},{},{},{:.2},{:.2}", x.0.name(), x.1.name(), x.2, x.3, ["won", "lost", "retreated"][x.4 as usize], x.5, x.6, x.7);
     }
-    std::fs::write(format!("{out}/battles_{g:03}.csv"), b).ok();
+    save(format!("{out}/battles_{g:03}.csv"), b);
     let _ = rng.gen::<u8>();
 }

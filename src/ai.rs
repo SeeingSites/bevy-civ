@@ -669,7 +669,7 @@ pub fn process_ai_turn(
                     // GRIND (Civ III mode): Civ III operational ranges (Fighter 6, Bomber 10), and a
                     // fighter never attacks a land unit (in Civ III it can only bombard one).
                     let range = if crate::unit::civ3_mode() { kind.stats().2 as i32 } else { AIR_RANGE };
-                    if crate::unit::civ3_mode() && kind == crate::unit::UnitType::Fighter && is_land(hex) {
+                    if crate::unit::civ3_mode() && kind.is_interceptor() && is_land(hex) {
                         return false;
                     }
                     airfields.iter().any(|p| p.distance_to(hex) <= range)
