@@ -1259,6 +1259,10 @@ fn setup_world(
         for civ in civs.players.iter_mut() {
             for t in bevy_civ::traits::civ3_start_techs(&bevy_civ::traits::of(&civ.name)) {
                 civ.tech.learn(t);
+                // The player's research lives in the TechState resource (copied above), not their entry.
+                if civ.id == PLAYER {
+                    tech.learn(t);
+                }
             }
         }
     }
