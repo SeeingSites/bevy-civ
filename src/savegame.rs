@@ -89,6 +89,42 @@ pub struct SaveGame {
     pub seats: Vec<crate::online::Seat>,
     #[serde(default)]
     pub online: Option<crate::online::Online>,
+    /// Civ III mode's own records (only in that mode).
+    #[serde(default)]
+    pub civ3: Option<Civ3Records>,
+}
+
+/// LOCAL CIV III MODE: what the mode keeps outside the world's resources, so a loaded game goes on
+/// as it was: who has an Apollo Program, the histograph's running scores, and the great wonders'
+/// traits each people has gathered toward a golden age.
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Civ3Records {
+    pub apollo: std::collections::BTreeSet<u32>,
+    pub histograph: std::collections::BTreeMap<u32, u64>,
+    pub wonder_traits: std::collections::HashMap<u32, Vec<bevy_civ::traits::Trait>>,
+}
+
+impl Civ3Records {
+    /// The mode's records now (None when the mode is off).
+    pub fn take() -> Option<Self> {
+        bevy_civ::unit::civ3_mode().then(|| Civ3Records {
+            apollo: bevy_civ::building::CIV3_APOLLO.lock().unwrap().clone(),
+            histograph: crate::HISTOGRAPH.lock().unwrap().clone(),
+            wonder_traits: bevy_civ::traits::civ3_wonder_traits(),
+        })
+    }
+
+    /// Puts a loaded game's records back (a save without them starts the mode afresh).
+    pub fn restore(records: Option<&Self>) {
+        if !bevy_civ::unit::civ3_mode() {
+            return;
+        }
+        bevy_civ::traits::civ3_reset();
+        let r = records.cloned().unwrap_or_default();
+        *bevy_civ::building::CIV3_APOLLO.lock().unwrap() = r.apollo;
+        *crate::HISTOGRAPH.lock().unwrap() = r.histograph;
+        bevy_civ::traits::set_civ3_wonder_traits(r.wonder_traits);
+    }
 }
 
 impl SaveGame {
@@ -194,6 +230,7 @@ pub fn write_save(
             .collect(),
         seats: seats.0.clone(),
         online: online.as_deref().cloned(),
+        civ3: Civ3Records::take(),
     };
     // Online play: the last human of the round sends the game on once the world's turn has run
     // (the automatic save at the end of every turn).
@@ -274,6 +311,7 @@ pub fn restore_world(
         None => commands.remove_resource::<crate::online::Online>(),
     }
     commands.insert_resource(crate::online::OnlineSeats(game.seats.clone()));
+    Civ3Records::restore(game.civ3.as_ref());
     let layout = HexLayout::flat().with_hex_size(crate::client::map::HEX_SIZE);
     let mut map = MapData {
         layout,
@@ -530,7 +568,24 @@ mod tests {
             units: vec![SavedUnit { unit, home: Some(Hex::new(1, 2)), goto: Some(Hex::new(5, 5)), automated: false, exploring: false }],
             seats: Vec::new(),
             online: None,
+            civ3: None,
         }
+    }
+
+    #[test]
+    fn civ3_records_survive_a_save_and_follow_a_seat_swap() {
+        let mut game = sample();
+        let mut records = Civ3Records::default();
+        records.apollo.insert(0);
+        records.histograph.insert(2, 900);
+        records.wonder_traits.insert(0, vec![bevy_civ::traits::Trait::Scientific]);
+        game.civ3 = Some(records);
+        let mut game = SaveGame::parse(&serde_json::to_string(&game).unwrap()).unwrap();
+        let r = game.civ3.as_ref().unwrap();
+        assert_eq!((r.apollo.iter().copied().collect::<Vec<_>>(), r.histograph[&2]), (vec![0], 900));
+        crate::online::swap_seat(&mut game, 2);
+        let r = game.civ3.as_ref().unwrap();
+        assert_eq!((r.apollo.iter().copied().collect::<Vec<_>>(), r.histograph[&0], r.wonder_traits.contains_key(&2)), (vec![2], 900, true));
     }
 
     #[test]

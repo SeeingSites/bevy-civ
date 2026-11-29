@@ -249,6 +249,13 @@ pub fn swap_seat(save: &mut SaveGame, k: u32) {
     swap_value_keys(&mut save.culture.held, k, |v| &mut v.0);
     swap_keys(&mut save.golden.turns_left, k);
     swap_set(&mut save.golden.had, k);
+    if let Some(r) = save.civ3.as_mut() {
+        let apollo = std::mem::take(&mut r.apollo);
+        r.apollo = apollo.into_iter().map(|id| swap_id(id, k)).collect();
+        let histograph = std::mem::take(&mut r.histograph);
+        r.histograph = histograph.into_iter().map(|(id, v)| (swap_id(id, k), v)).collect();
+        swap_keys(&mut r.wonder_traits, k);
+    }
     for city in &mut save.cities {
         city.city.owner = swap_id(city.city.owner, k);
     }
