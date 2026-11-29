@@ -146,7 +146,9 @@ export function summarize(save) {
   for (const e of Array.isArray(state.events) ? state.events : []) {
     for (const u of Array.isArray(e?.units) ? e.units : []) events[u[0]] = (events[u[0]] ?? 0) + 1;
   }
-  return { turn: state.turn, gold, techs, humans: humans.sort((a, b) => a - b), units, cities, events };
+  // The dice's seed is fixed for the game: changing it would let a player roll their battles again.
+  const seed = String(state.rng_seed ?? 0);
+  return { turn: state.turn, seed, gold, techs, humans: humans.sort((a, b) => a - b), units, cities, events };
 }
 
 const hexDistance = (a, b) => {
@@ -169,6 +171,7 @@ export function checkTurn(prev, next, { seat, world, playing, turn }) {
   const wantHumans = [...playing].sort((a, b) => a - b);
   if (JSON.stringify(next.humans) !== JSON.stringify(wantHumans)) return "The save does not match who plays this game.";
   if (!prev) return null;
+  if (prev.seed !== undefined && next.seed !== prev.seed) return "The game's dice were changed.";
   const ids = new Set([...Object.keys(prev.gold), ...Object.keys(next.gold)].map(Number));
   const count = (list, id) => list.filter((u) => u[0] === id).length;
   for (const id of ids) {
@@ -178,6 +181,12 @@ export function checkTurn(prev, next, { seat, world, playing, turn }) {
     if (goldRise > goldAllowed) return `A people's treasury grew by ${goldRise} gold in one turn.`;
     const techRise = (next.techs[id] ?? 0) - (prev.techs[id] ?? 0);
     if (techRise > (world ? 12 : 10)) return `A people learned ${techRise} technologies in one turn.`;
+    // Nothing in the rules unlearns a technology.
+    if (techRise < 0 && next.techs[id] !== undefined) return "A people forgot technologies in one turn.";
+    // Another human's treasury can only be raided by spies in your turn (each mission takes a share).
+    const goldFall = (prev.gold[id] ?? 0) - (next.gold[id] ?? 0);
+    if (!world && id !== seat && playing.has(id) && goldFall > Math.max(100, (prev.gold[id] ?? 0) / 2))
+      return "Another player's treasury fell by too much during your turn.";
     const unitRise = count(next.units, id) - count(prev.units, id);
     const unitAllowed = (world ? 2 * cities + (next.events[id] ?? 0) + (prev.events[id] ?? 0) : 0) + 10;
     if (unitRise > unitAllowed) return `A people gained ${unitRise} units in one turn.`;
@@ -285,8 +294,9 @@ export async function createGame(env, body, ip) {
   if ((active?.n ?? 0) >= LIMITS.MAX_ACTIVE_GAMES) return json({ error: "The server is full of games just now; please try again later." }, 503);
   const read = await readSave(body.save);
   if (read.error) return json({ error: read.error }, 400);
-  const summary = read.save ? summarize(read.save) : null;
-  if (read.save && !summary) return json({ error: "That is not a Bevy Civ save." }, 400);
+  if (!read.save) return json({ error: "The save is too large to check." }, 413);
+  const summary = summarize(read.save);
+  if (!summary) return json({ error: "That is not a Bevy Civ save." }, 400);
   // The host has made the first move: the game is created at the host's turn, passing to seat 2.
   const playing = new Set(seats);
   const problem = summary ? checkTurn(null, summary, { seat: seats[0], world: false, playing, turn: body.turn }) : null;
@@ -393,8 +403,8 @@ export async function uploadTurn(env, body, ip) {
     } catch {}
     const problem = checkTurn(prev, summary, { seat: row.seat, world: last, playing, turn });
     if (problem) return json({ error: `The turn was refused: ${problem}`, code: "refused" }, 422);
-  } else if (row.save_size && read.size > row.save_size * 2 + 4 * 1024 * 1024) {
-    return json({ error: "The turn was refused: the save grew too much in one turn.", code: "refused" }, 422);
+  } else {
+    return json({ error: "The turn was refused: the save is too large to check.", code: "refused" }, 413);
   }
   const guard = uploadId ?? secret();
   const save = saveStatements(env, row.game, read.bytes, guard);

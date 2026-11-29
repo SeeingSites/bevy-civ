@@ -200,6 +200,15 @@ describe("light checks against impossible turns", () => {
     expect(checkTurn(prev, summarize(many), ctx)).toMatch(/units/);
     expect(checkTurn(prev, summarize(save({ techs: { 1: 60 } })), ctx)).toMatch(/technologies/);
   });
+  it("refuses forgetting technologies, raiding another player's treasury, and new dice", () => {
+    expect(checkTurn(prev, summarize(save({ techs: { 0: 1 } })), ctx)).toMatch(/forgot/);
+    const rich = summarize(save({ gold: { 0: 1000, 1: 50, 2: 50 } }));
+    expect(checkTurn(rich, summarize(save({ gold: { 0: 0, 1: 1050, 2: 50 } })), ctx)).toMatch(/treasury fell/);
+    expect(checkTurn(rich, summarize(save({ gold: { 0: 700, 1: 350, 2: 50 } })), ctx)).toBeNull();
+    const reseeded = save();
+    reseeded.state.rng_seed = 12345;
+    expect(checkTurn(prev, summarize(reseeded), ctx)).toMatch(/dice/);
+  });
   it("refuses a save that changes who is human", () => {
     expect(checkTurn(prev, summarize(save({ humans: [1] })), ctx)).toMatch(/who plays/);
   });
