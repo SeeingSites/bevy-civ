@@ -411,6 +411,12 @@ fn declare_war(ctx: &mut Ctx, civ: u32, name: &str) {
 /// Handles a request the player makes in the foreign advisor window.
 pub fn player_act(ctx: &mut Ctx, civ: u32, act: DiploAct) {
     let Some(other) = ctx.civs.players.iter().find(|c| c.id == civ) else { return };
+    // Another human (online play) answers for themselves: the computer must not accept a deal, a
+    // treaty or a demand in their name. Only what one side does alone may be done to them.
+    if other.is_human && !matches!(act, DiploAct::War | DiploAct::Embargo) {
+        ctx.log.push(format!("{} are led by another player: they cannot answer in your turn. Only war and embargoes are yours to declare.", crate::capitalised(&other.name)));
+        return;
+    }
     let (name, aggression, their_gold) = (other.name.clone(), other.aggression, other.gold);
     let treaty = ctx.diplomacy.get_treaty(PLAYER, civ);
     let attitude = ctx.diplomacy.get_attitude(PLAYER, civ);

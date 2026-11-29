@@ -11,6 +11,8 @@
     "binding": "ASSETS",
     "run_worker_first": ["/api/*"]
   },
+  // The daily clean-up of abandoned online games and old rate-limit counters (worker/online.js).
+  "triggers": { "crons": ["17 9 * * *"] },
   "d1_databases": [
     {
       "binding": "DB",

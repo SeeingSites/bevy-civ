@@ -428,6 +428,8 @@ Played as correspondence chess is: in the browser, choose **Online players** (2 
 
 The server (`worker/index.js`, `/api/game/*`) keeps each game's latest save, gzipped, in D1 (`migrations/0002_online_games.sql`), and only accepts a turn from the seat whose move it is. Each player loads the game re-numbered so that their own people is seat 0 (`src/online.rs`), and it is turned back before it is sent.
 
+Every game has a version: a turn is only accepted when built on the latest one, and in order (the next seat, the right turn), so an old copy can never undo another player's move. Online games are always played as just fetched from the server (**Continue** keeps to games on one computer), keep their dice with them (reloading does not reroll a battle), and can be left: **Resign**, **Hand to the computer** for a player past their deadline (72 hours by default), and **Delete** for the host. The server also refuses impossible turns (gold, technologies or units out of nowhere, other peoples' units vanishing far from the fighting) and has size and rate limits; see [docs/online-play.md](docs/online-play.md), which also says what full server-side rules would take.
+
 ## Saving and loading
 The game saves itself at the end of every turn; **Continue your last game** on the start menu picks
 it up. **F2** (or *Save to a file* in the Game menu) downloads the whole game as a `.json` file.
@@ -895,7 +897,10 @@ npx wrangler d1 execute bevy-civ-players --remote --json \
   --command "SELECT email, interests, utm_source, utm_campaign, country, created_at FROM signups WHERE unsubscribed_at IS NULL"
 ```
 Local testing: `npx wrangler d1 migrations apply bevy-civ-players --local`, then
-`npx wrangler dev --local` after `npm run build`.
+`npx wrangler dev --local` after `npm run build`. The Worker's own tests: `npm test` (vitest + Miniflare).
+
+Schema changes: apply new migrations to the live database **before** the Worker that needs them is
+deployed (a push to `main` deploys): `npx wrangler d1 migrations apply bevy-civ-players --remote`.
 
 ## License
 Released under the [MIT License](LICENSE). That covers the code and the art, sounds, music and

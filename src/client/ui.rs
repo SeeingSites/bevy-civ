@@ -880,6 +880,12 @@ pub struct StatusBar;
 #[derive(Component)]
 pub struct StatusFigures;
 
+/// The status bar's buttons (Science ... Game). When the bar wraps they take a row of their own,
+/// full width, so that a second row of buttons is measured into the bar's height (on a phone the
+/// Game button otherwise wrapped below the bar, under the tip panel).
+#[derive(Component)]
+pub struct StatusButtons;
+
 pub fn setup_ui(mut commands: Commands, art: Res<Art>, mut images: ResMut<Assets<Image>>) {
     // Status bar: the figures on the left, the advisors' buttons on the right. On a wide screen
     // they share one row and the figures are clipped if they run long; on a narrow one the buttons
@@ -926,7 +932,7 @@ pub fn setup_ui(mut commands: Commands, art: Res<Art>, mut images: ResMut<Assets
             }
             bar.spawn((label(&art.font_body, "", 16.0, MUTED), StatText::Government));
             });
-            top.spawn(Node { column_gap: Val::Px(6.0), row_gap: Val::Px(4.0), flex_wrap: FlexWrap::Wrap, flex_shrink: 0.0, max_width: Val::Percent(100.0), ..default() }).with_children(|bar| {
+            top.spawn((StatusButtons, Node { column_gap: Val::Px(6.0), row_gap: Val::Px(4.0), flex_wrap: FlexWrap::Wrap, flex_shrink: 0.0, max_width: Val::Percent(100.0), ..default() })).with_children(|bar| {
                 button(bar, &art, "Science (Q)", Command::Toggle(Modal::Science), BRONZE, 14.0);
                 button(bar, &art, "Diplomacy (E)", Command::Toggle(Modal::Diplomacy), BRONZE, 14.0);
                 button(bar, &art, "Trade (G)", Command::Toggle(Modal::Trade), BRONZE, 14.0);
@@ -3171,6 +3177,7 @@ pub fn fit_ui_scale(
     mut minimap: Query<&mut Node, With<MinimapFrame>>,
     mut bar: Query<&mut Node, (With<StatusBar>, Without<MinimapFrame>)>,
     mut tile_info: Query<&mut Node, (With<TileInfoText>, Without<StatusBar>, Without<MinimapFrame>)>,
+    mut buttons: Query<&mut Node, (With<StatusButtons>, Without<TileInfoText>, Without<StatusBar>, Without<MinimapFrame>)>,
     selection: Res<Selection>,
 ) {
     // A touch screen has no hovering, so the tile readout under the minimap only takes room there.
@@ -3184,6 +3191,12 @@ pub fn fit_ui_scale(
     for mut node in &mut bar {
         if node.flex_wrap != wrap {
             node.flex_wrap = wrap;
+        }
+    }
+    let width = if wrap == FlexWrap::Wrap { Val::Percent(100.0) } else { Val::Auto };
+    for mut node in &mut buttons {
+        if node.width != width {
+            node.width = width;
         }
     }
     let minimap_display = if screen.compact || selection.city.is_some() { Display::None } else { Display::Flex };
@@ -3323,7 +3336,7 @@ pub fn button_actions(
                     next.set(AppState::Playing);
                 }
             }
-            Command::Continue => match crate::savegame::autosave().map(|json| crate::savegame::SaveGame::parse(&json)) {
+            Command::Continue => match crate::savegame::autosave().map(|json| crate::savegame::SaveGame::parse(&json).and_then(|g| g.playable().map(|_| g))) {
                 Some(Ok(game)) => {
                     commands.insert_resource(crate::savegame::PendingLoad(game));
                     next.set(AppState::Playing);
@@ -3355,7 +3368,7 @@ pub fn button_actions(
 /// Picks up a saved game file the player chose and starts it.
 pub fn poll_import(mut menu: ResMut<MenuState>, mut next: ResMut<NextState<AppState>>, mut commands: Commands) {
     let Some(json) = crate::savegame::take_import() else { return };
-    match crate::savegame::SaveGame::parse(&json) {
+    match crate::savegame::SaveGame::parse(&json).and_then(|g| g.playable().map(|_| g)) {
         Ok(game) => {
             menu.notice = None;
             commands.insert_resource(crate::savegame::PendingLoad(game));

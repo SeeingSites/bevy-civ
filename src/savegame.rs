@@ -31,6 +31,8 @@ use crate::{Automated, Cycle, Dirty, Exploring, GameLog, GameState, GoTo, Golden
 /// Bumped whenever the format changes in a way older files cannot be read.
 pub const VERSION: u32 = 1;
 const AUTOSAVE: &str = "autosave.json";
+/// An online game's own copy (never offered by Continue: its turn could be out of date).
+const AUTOSAVE_ONLINE: &str = "autosave-online.json";
 /// Where a file is written on the desktop (and read by Load there).
 const SAVE_FILE: &str = "savegame.json";
 
@@ -97,6 +99,14 @@ impl SaveGame {
             return Err(format!("That save comes from another version of the game (format {}, this game reads {VERSION}).", game.version));
         }
         Ok(game)
+    }
+
+    /// An online game may only be played as just fetched from the server (see `Online::fresh`).
+    pub fn playable(&self) -> Result<(), String> {
+        match &self.online {
+            Some(meta) if !meta.fresh => Err(crate::online::NOT_FRESH.to_string()),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -201,7 +211,7 @@ pub fn write_save(
         match serde_json::to_string(&canonical) {
             Ok(json) => {
                 platform::upload(&meta.game, &meta.token, state.turn, &json);
-                log.push("Your turn is sent. The game will tell the next player it is their move.");
+                log.push("Sending your turn to the server: a message on screen will say when it has arrived, or if it was refused.");
             }
             Err(e) => log.push(format!("The turn could not be sent: {e}")),
         }
@@ -213,7 +223,7 @@ pub fn write_save(
             return;
         }
     };
-    let stored = write_setting(AUTOSAVE, &json);
+    let stored = write_setting(if online.is_some() { AUTOSAVE_ONLINE } else { AUTOSAVE }, &json);
     if download {
         let name = format!("bevy-civ-{}-turn-{}.json", state.title.to_lowercase().replace(' ', "-"), state.turn);
         log.push(match platform::download(&name, &json) {
@@ -249,6 +259,14 @@ pub fn restore_world(
         if let Some(o) = owned.online.as_mut() {
             o.active = true;
         }
+    }
+    if let Some(o) = owned.online.as_mut() {
+        o.fresh = false;
+        // What this player's own people see now (the stored view is from their last turn, or
+        // empty on their first): around every unit and city of theirs.
+        let units: Vec<Hex> = owned.units.iter().filter(|u| u.unit.owner == PLAYER).map(|u| u.unit.position).collect();
+        let cities: Vec<Hex> = owned.cities.iter().filter(|c| c.city.owner == PLAYER).map(|c| c.city.position).collect();
+        owned.fog.update_visibility(&units, &cities);
     }
     let game = &owned;
     match game.online.clone() {
@@ -428,6 +446,19 @@ fn stranded(units: &[SavedUnit], water: &std::collections::HashSet<Hex>) -> Vec<
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_online_game_is_only_played_as_just_fetched_from_the_server() {
+        let mut game = sample();
+        assert!(game.playable().is_ok(), "a game on one computer");
+        game.online = Some(crate::online::Online { game: "abc".into(), token: "t".into(), seat: 1, order: vec![0, 1], next: 1, active: true, fresh: false });
+        assert_eq!(game.playable(), Err(crate::online::NOT_FRESH.to_string()), "an automatic save or a file");
+        game.online.as_mut().unwrap().fresh = true;
+        assert!(game.playable().is_ok(), "fetched just now");
+        // The flag only comes from the page; a save written before it existed is not fresh.
+        let json = serde_json::to_string(&game).unwrap().replace(",\"fresh\":true", "");
+        assert!(SaveGame::parse(&json).unwrap().playable().is_err());
+    }
 
     #[test]
     fn troops_left_at_sea_by_an_old_save_are_given_a_ship() {

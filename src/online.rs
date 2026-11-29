@@ -44,7 +44,14 @@ pub struct Online {
     /// keeps it canonical.
     #[serde(default)]
     pub active: bool,
+    /// Just fetched from the server (set by the page): only such a copy may be played. A copy from
+    /// the automatic save or a file may be out of date, and its turn would undo other players'.
+    #[serde(default)]
+    pub fresh: bool,
 }
+
+/// Why an online game read from somewhere other than the server may not be played.
+pub const NOT_FRESH: &str = "This is an online game: open it from Online games on the start screen, so that you play from the latest turn.";
 
 impl Online {
     /// Whether this player is the last human to move in the round (and so runs the world's turn).
