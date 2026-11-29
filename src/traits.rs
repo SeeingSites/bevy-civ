@@ -9,7 +9,7 @@
 use crate::building::Building;
 use crate::unit::UnitType;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Trait {
     /// Troops are promoted twice as often.
     Militaristic,
@@ -346,6 +346,13 @@ pub fn civ3_wonder_golden(owner: u32, ch: &Character, wonder: Building) -> bool 
     let seen = g.get_or_insert_with(Default::default).entry(owner).or_default();
     seen.extend(of_wonder(wonder).iter().copied());
     ch.traits.iter().all(|t| seen.contains(t))
+}
+/// LOCAL CIV III MODE: the great wonders' traits each people has gathered (kept in saves).
+pub fn civ3_wonder_traits() -> std::collections::HashMap<u32, Vec<Trait>> {
+    WONDER_TRAITS.lock().unwrap().clone().unwrap_or_default()
+}
+pub fn set_civ3_wonder_traits(traits: std::collections::HashMap<u32, Vec<Trait>>) {
+    *WONDER_TRAITS.lock().unwrap() = Some(traits);
 }
 pub fn civ3_reset() {
     *WONDER_TRAITS.lock().unwrap() = None;
