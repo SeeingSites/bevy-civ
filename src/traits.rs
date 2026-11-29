@@ -302,7 +302,8 @@ pub fn define(name: &str, character: Character) {
 }
 impl Trait {
     pub fn from_name(name: &str) -> Option<Trait> {
-        Trait::ALL.into_iter().find(|t| t.name().eq_ignore_ascii_case(name))
+        // Seafaring is left out of ALL (the name-hash draw) but may be named in a faction pack.
+        Trait::ALL.into_iter().chain([Trait::Seafaring]).find(|t| t.name().eq_ignore_ascii_case(name))
     }
 }
 
