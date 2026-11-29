@@ -1218,6 +1218,7 @@ fn setup_world(
         commands.remove_resource::<online::Online>();
     }
     commands.insert_resource(online::OnlineSeats::default());
+    let mut seat_fog: HashMap<u32, FogOfWar> = HashMap::new();
     civs.players = defs
         .iter()
         .enumerate()
@@ -1297,6 +1298,8 @@ fn setup_world(
             }
             if owner == PLAYER {
                 fog.reveal(hex, 3);
+            } else if (owner as usize) < humans {
+                seat_fog.entry(owner).or_default().reveal(hex, 3);
             }
         }
         for unit in &def.units {
@@ -1313,8 +1316,16 @@ fn setup_world(
             }
             if owner == PLAYER {
                 fog.reveal(hex, 2);
+            } else if (owner as usize) < humans {
+                seat_fog.entry(owner).or_default().reveal(hex, 2);
             }
         }
+    }
+    // Online: every other human's people see their own land from the start, as the host does.
+    if humans >= 2 {
+        let welcome = GameState::default().welcome_migrants;
+        let seats = (1..humans as u32).map(|id| online::Seat { id, fog: seat_fog.remove(&id).unwrap_or_default(), welcome_migrants: welcome, ..default() }).collect();
+        commands.insert_resource(online::OnlineSeats(seats));
     }
 
     // Wonders that stand in no people's city: the ancient ones lost to history, the modern ones (the

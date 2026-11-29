@@ -18,6 +18,9 @@ use crate::foreign::Foreign;
 use crate::{GameState, Selection, PLAYER};
 
 const SETTING: &str = "tips.json";
+/// Set once the welcome has been shown on this device: it greets a new player once, not every
+/// time a game (or an online turn) is opened.
+const WELCOMED: &str = "tips-welcomed.json";
 
 /// (id, title, text)
 const TIPS: [(&str, &str, &str); 23] = [
@@ -53,6 +56,8 @@ pub struct Tips {
     pub current: Option<&'static str>,
     /// The turn the current tip appeared: it steps aside by itself after a few turns.
     pub shown_on: u32,
+    /// The welcome has been shown on this device.
+    pub welcomed: bool,
 }
 
 /// Tips about the first turns, skipped in a game loaded after them.
@@ -63,7 +68,7 @@ const TIP_TURNS: u32 = 3;
 
 impl Default for Tips {
     fn default() -> Self {
-        Self { enabled: read_setting(SETTING).as_deref() != Some("off"), shown: HashSet::new(), current: None, shown_on: 0 }
+        Self { enabled: read_setting(SETTING).as_deref() != Some("off"), shown: HashSet::new(), current: None, shown_on: 0, welcomed: read_setting(WELCOMED).is_some() }
     }
 }
 
@@ -122,7 +127,7 @@ pub fn queue_tips(
     let selected = selection.unit.and_then(|e| units.get(e).ok()).filter(|u| u.owner == PLAYER).map(|u| u.unit_type);
     let ours = || units.iter().filter(|u| u.owner == PLAYER);
     let due = |id: &str| match id {
-        "welcome" => true,
+        "welcome" => !tips.welcomed,
         "unit" => selected.is_some(),
         "settler" => selected == Some(UnitType::Settler),
         "end_turn" => state.turn <= 5 && ours().next().is_some() && !ours().any(crate::needs_orders),
@@ -151,6 +156,10 @@ pub fn queue_tips(
         tips.shown.insert(id);
         tips.current = Some(id);
         tips.shown_on = state.turn;
+        if *id == "welcome" {
+            tips.welcomed = true;
+            write_setting(WELCOMED, "yes");
+        }
     }
 }
 

@@ -51,6 +51,7 @@
     #online h2 { font: 400 18px Cinzel, serif; color: #f2d58a; margin: 0 0 6px; }
     #online .game { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 6px 0; border-top: 1px solid rgba(227, 179, 65, 0.25); color: #e8dcc0; font-size: 15px; }
     #online .game button, #sent button { font: 700 14px Alegreya, sans-serif; background: #4f8a3a; color: #fff; border: 1px solid #1d1611; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+    #online .game .tools { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
     #online .game button.quiet { background: none; color: #cdbf9f; border-color: rgba(227, 179, 65, 0.4); }
     #sent { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.7); z-index: 20; font-family: Alegreya, serif; }
     #sent.open { display: flex; }
@@ -160,10 +161,25 @@
       const KEY = "bevyCiv.games";
       const mine = () => { try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; } };
       const keep = (games) => { try { localStorage.setItem(KEY, JSON.stringify(games)); } catch {} };
+      // Any answer but a 2xx that is not an error is a failure: the caller must never report success.
       const api = async (path, body) => {
-        const response = await fetch("/api/game/" + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(data.error || "The server could not be reached.");
+        let response;
+        try {
+          response = await fetch("/api/game/" + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        } catch {
+          const error = new Error("The server could not be reached. Check your connection.");
+          error.retry = true;
+          throw error;
+        }
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data || data.ok === false || data.error) {
+          const error = new Error(data?.error || `The server answered ${response.status}.`);
+          error.status = response.status;
+          error.code = data?.code;
+          // Worth sending again as it is: the server or the line failed, not the turn.
+          error.retry = response.status >= 500 || response.status === 429 || !data;
+          throw error;
+        }
         return data;
       };
       const pipe = async (bytes, stream) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
@@ -192,37 +208,104 @@
       };
       const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
-      // The game sends a finished turn; the first one of a new game creates it on the server.
-      window.bevyCivUploadTurn = async (game, token, turn, text) => {
+      // The game sends a finished turn; the first one of a new game creates it on the server. The
+      // turn is built on the version of the game fetched to play it, and carries an id of its own
+      // so that sending it again after a lost answer cannot count twice.
+      const PENDING = "bevyCiv.pending";
+      let pending = null;
+      const entryOf = (game, seat) => mine().find((g) => g.game === game && g.seat === seat);
+      const send = async (job) => {
         showSent("Sending your turn…", "");
+        try {
+          if (!job.game) {
+            const made = await api("create", { seats: job.order, next_seat: job.nextSeat, turn: job.turn, title: job.title, save: job.body, upload_id: job.uploadId });
+            remember({ game: made.game, seat: job.seat, token: made.tokens[job.seat], title: job.title });
+            const links = job.order.filter((s) => s !== job.seat).map((s) =>
+              `<div>Seat for ${esc(job.names[s] ?? "seat " + s)}:</div><input readonly value="${esc(inviteLink(made.game, s, made.tokens[s]))}" onclick="this.select()">`).join("");
+            showSent("Game created", `<p>Send each friend their link. Whoever holds a link plays that people, so share it only with them. The game will show you when it is your move again.</p>${links}`);
+          } else {
+            await api("turn", { game: job.game, token: job.token, turn: job.turn, next_seat: job.nextSeat, base_version: job.baseVersion, upload_id: job.uploadId, save: job.body });
+            // This copy has been played: it may not be sent again.
+            keep(mine().map((g) => (g.game === job.game && g.seat === job.seat ? { ...g, version: undefined } : g)));
+            showSent("Turn sent", "<p>The server has your turn: the next player can move now. Come back to this page to see when it is your move again.</p>");
+          }
+          pending = null;
+          try { localStorage.removeItem(PENDING); } catch {}
+        } catch (error) {
+          if (error.retry) {
+            pending = job;
+            try { localStorage.setItem(PENDING, JSON.stringify(job)); } catch {}
+            showSent("The turn was not sent", `<p>${esc(error.message)}</p><p>Your turn is kept on this device: try again when the server can be reached.</p><button id="sendagain" type="button">Try again</button>`);
+            document.getElementById("sendagain").onclick = () => send(job);
+          } else {
+            pending = null;
+            try { localStorage.removeItem(PENDING); } catch {}
+            const why = error.code === "stale" || error.code === "not_your_move"
+              ? "Another move reached the server first, so this turn cannot count. Go back to your games and open this one again to play from the latest turn."
+              : "This turn cannot count. Go back to your games and open this one again to play from the latest turn.";
+            showSent("The turn was not accepted", `<p>${esc(error.message)}</p><p>${why}</p>`);
+          }
+        }
+      };
+      window.bevyCivUploadTurn = async (game, token, turn, text) => {
         try {
           const save = JSON.parse(text);
           const online = save.online;
-          const nextSeat = online.order[online.next];
-          const body = await gzip(text);
-          if (!game) {
-            const made = await api("create", { seats: online.order, next_seat: nextSeat, turn, title: save.state.title, save: body });
-            const names = Object.fromEntries((save.civs?.players || []).map((c) => [c.id, c.name]));
-            remember({ game: made.game, seat: online.seat, token: made.tokens[online.seat], title: save.state.title });
-            const links = online.order.filter((s) => s !== online.seat).map((s) =>
-              `<div>Seat for ${esc(names[s] ?? "seat " + s)}:</div><input readonly value="${esc(inviteLink(made.game, s, made.tokens[s]))}" onclick="this.select()">`).join("");
-            showSent("Game created", `<p>Send each friend their link. Whoever holds a link plays that people, so share it only with them. The game will show you when it is your move again.</p>${links}`);
-          } else {
-            await api("turn", { game, token, turn, next_seat: nextSeat, save: body });
-            showSent("Turn sent", "<p>The next player can move now. Come back to this page to see when it is your move again.</p>");
-          }
+          const entry = game ? entryOf(game, online.seat) : null;
+          await send({
+            game, token, turn, seat: online.seat, order: online.order, nextSeat: online.order[online.next],
+            title: save.state.title, names: Object.fromEntries((save.civs?.players || []).map((c) => [c.id, c.name])),
+            baseVersion: entry?.version ?? null,
+            uploadId: crypto.randomUUID ? crypto.randomUUID().replace(/-/g, "") : String(Math.random()).slice(2) + Date.now(),
+            body: await gzip(text),
+          });
         } catch (error) {
-          showSent("The turn was not sent", `<p>${esc(error.message)}</p><p>Your game is kept in the autosave; reload, Continue and end the turn again to retry.</p>`);
+          showSent("The turn was not sent", `<p>${esc(error.message)}</p>`);
         }
       };
+      // A turn that could not be sent before the page was closed.
+      try { pending = JSON.parse(localStorage.getItem(PENDING) || "null"); } catch {}
 
       // The list of games on the start screen, with whose move it is.
       const list = document.getElementById("games");
       const panel = document.getElementById("online");
+      // A game's name for this player: their people, then the others ("Persia - with Rome").
+      const nameFor = (state, fallback) => {
+        const me = state.seats?.find((s) => s.seat === state.seat)?.name;
+        const others = (state.seats || []).filter((s) => s.seat !== state.seat && s.name).map((s) => s.name + (s.status !== "playing" ? " (computer)" : ""));
+        return me ? `${me} - with ${others.join(", ")}` : fallback;
+      };
+      const button = (row, text, onclick, quiet) => {
+        const b = document.createElement("button");
+        if (quiet) b.className = "quiet";
+        b.textContent = text;
+        b.onclick = () => onclick(b);
+        row.append(b);
+        return b;
+      };
+      const act = async (path, entry, b, ask) => {
+        if (ask && !confirm(ask)) return;
+        b.disabled = true;
+        try {
+          await api(path, { game: entry.game, token: entry.token });
+          if (path === "delete") keep(mine().filter((g) => !(g.game === entry.game && g.seat === entry.seat)));
+        } catch (error) {
+          alert(error.message);
+        }
+        render();
+      };
+      const forget = (entry) => { keep(mine().filter((g) => !(g.game === entry.game && g.seat === entry.seat))); render(); };
       const render = async () => {
         const games = mine();
-        panel.classList.toggle("some", games.length > 0);
+        panel.classList.toggle("some", games.length > 0 || !!pending);
         list.innerHTML = "";
+        if (pending) {
+          const row = document.createElement("div");
+          row.className = "game";
+          row.append(Object.assign(document.createElement("span"), { textContent: `A turn of ${pending.title || "an online game"} is not sent yet` }));
+          button(row, "Send it", () => send(pending));
+          list.append(row);
+        }
         for (const entry of games) {
           const row = document.createElement("div");
           row.className = "game";
@@ -231,22 +314,24 @@
           row.append(name);
           list.append(row);
           api("state", entry).then((state) => {
-            entry.title = state.title || entry.title;
+            entry.title = nameFor(state, entry.title);
             keep(mine().map((g) => (g.game === entry.game && g.seat === entry.seat ? { ...g, title: entry.title } : g)));
-            name.textContent = `${entry.title}, turn ${state.turn} - ${state.your_move ? "your move" : "waiting for another player"}`;
-            if (state.your_move) {
-              const go = document.createElement("button");
-              go.textContent = "Play your move";
-              go.onclick = () => playMove(entry, go);
-              row.append(go);
-            }
+            const whose = state.seats?.find((s) => s.seat === state.next_seat)?.name;
+            const where = state.your_status !== "playing" ? "the computer plays your people"
+              : state.your_move ? "your move"
+              : `waiting for ${whose || "another player"}`;
+            name.textContent = `${entry.title}, turn ${state.turn} - ${where}`;
+            const tools = document.createElement("span");
+            tools.className = "tools";
+            if (state.your_move) button(tools, "Play your move", (b) => playMove(entry, b));
+            if (state.can_skip) button(tools, `Hand ${whose || "them"} to the computer`, (b) => act("skip", entry, b, `${whose || "The player"} has not moved in time. Let the computer play their people from now on?`), true);
+            if (state.your_status === "playing") button(tools, "Resign", (b) => act("resign", entry, b, "Leave this game? The computer will play your people from now on."), true);
+            if (state.host) button(tools, "Delete", (b) => act("delete", entry, b, "Delete this game for everyone at the table?"), true);
+            else if (state.your_status !== "playing") button(tools, "Forget", () => forget(entry), true);
+            row.append(tools);
           }).catch((error) => {
             name.textContent = `${entry.title} - ${error.message}`;
-            const drop = document.createElement("button");
-            drop.className = "quiet";
-            drop.textContent = "Forget";
-            drop.onclick = () => { keep(mine().filter((g) => !(g.game === entry.game && g.seat === entry.seat))); render(); };
-            row.append(drop);
+            button(row, "Forget", () => forget(entry), true);
           });
         }
       };
@@ -256,7 +341,14 @@
         try {
           const got = await api("fetch", entry);
           const save = JSON.parse(await gunzip(got.save));
-          Object.assign(save.online, { game: entry.game, token: entry.token, seat: entry.seat, active: false });
+          // Seats handed to the computer are the computer's from now on; the order of play skips them.
+          const gone = new Set(got.computer || []);
+          for (const civ of save.civs?.players || []) if (gone.has(civ.id)) civ.is_human = false;
+          const order = (got.order || save.online.order).filter((s) => !gone.has(s));
+          // Fresh from the server: the only copy of an online game that may be played.
+          Object.assign(save.online, { game: entry.game, token: entry.token, seat: entry.seat, order, next: Math.max(0, order.indexOf(entry.seat)), active: false, fresh: true });
+          // The turn will be built on this version of the game.
+          keep(mine().map((g) => (g.game === entry.game && g.seat === entry.seat ? { ...g, version: got.version } : g)));
           imported = JSON.stringify(save);
           const play = document.getElementById("play");
           const start = () => play.click();
