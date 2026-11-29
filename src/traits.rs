@@ -23,6 +23,10 @@ pub enum Trait {
     Industrious,
     /// +1 food in every city.
     Agricultural,
+    /// GRIND (Civ III mode only; Conquests): naval units +1 move, coastal cities +1 commerce,
+    /// half-price Harbor and Coastal Fortress (https://civilization.fandom.com/wiki/Seafaring_(Civ3)).
+    /// Not in `ALL`, so the repo's name-hash draw is unchanged.
+    Seafaring,
 }
 
 impl Trait {
@@ -36,6 +40,7 @@ impl Trait {
             Trait::Religious => "Religious",
             Trait::Industrious => "Industrious",
             Trait::Agricultural => "Agricultural",
+            Trait::Seafaring => "Seafaring",
         }
     }
 
@@ -47,6 +52,7 @@ impl Trait {
             Trait::Religious => "+1 content in every city, shorter revolutions",
             Trait::Industrious => "+1 shield in every city",
             Trait::Agricultural => "+1 food in every city",
+            Trait::Seafaring => "ships move one tile further, +1 commerce in coastal cities",
         }
     }
 }
@@ -56,6 +62,9 @@ impl Trait {
 pub fn of_wonder(wonder: Building) -> &'static [Trait] {
     use Building as B;
     use Trait::*;
+    if crate::unit::civ3_mode() {
+        return civ3_of_wonder(wonder);
+    }
     match wonder {
         B::Pyramids => &[Agricultural, Industrious],
         B::GreatLibrary => &[Scientific],
@@ -114,8 +123,39 @@ impl Character {
         (n(Trait::Agricultural), n(Trait::Industrious), n(Trait::Commercial), n(Trait::Scientific))
     }
 
+    /// LOCAL A/B (BALANCE_CIV3_TRAITS=1): Civ III's city-centre rule for Industrious (+1 shield
+    /// from size 13) and Commercial (+1 from size 7, +2 from size 13); otherwise `city_bonus`.
+    pub fn city_bonus_sized(&self, size: u32) -> (u32, u32, u32, u32) {
+        if crate::unit::civ3_mode() {
+            // Civ III (Conquests): Industrious +1 shield in a metropolis centre (size 13+);
+            // Commercial +2 commerce at size 7-12, +3 at 13+ (https://civilization.fandom.com/wiki/Commercial_(Civ3));
+            // Scientific has no per-city science; Agricultural keeps the repo's +1 food.
+            let n = |t: Trait| u32::from(self.has(t));
+            let ind = n(Trait::Industrious) * u32::from(size >= 13);
+            let com = n(Trait::Commercial) * if size >= 13 { 3 } else if size >= 7 { 2 } else { 0 };
+            return (n(Trait::Agricultural), ind, com, 0);
+        }
+        if std::env::var("BALANCE_CIV3_TRAITS").is_err() {
+            return self.city_bonus();
+        }
+        let n = |t: Trait| u32::from(self.has(t));
+        let ind = n(Trait::Industrious) * u32::from(size >= 13);
+        let com = n(Trait::Commercial) * (u32::from(size >= 7) + u32::from(size >= 13));
+        (n(Trait::Agricultural), ind, com, n(Trait::Scientific))
+    }
+
+    #[allow(dead_code)]
+    fn _unused(&self) -> (u32, u32, u32, u32) {
+        let n = |t: Trait| u32::from(self.has(t));
+        (n(Trait::Agricultural), n(Trait::Industrious), n(Trait::Commercial), n(Trait::Scientific))
+    }
+
     /// Extra content citizens in each of its cities.
     pub fn content(&self) -> u32 {
+        if crate::unit::civ3_mode() {
+            // Civ III's Religious trait gives half-price temples and cathedrals, not a free content citizen.
+            return 0;
+        }
         u32::from(self.has(Trait::Religious))
     }
 
@@ -139,15 +179,27 @@ impl Character {
 /// The character of the civilization with this name (any civilization not listed gets one drawn
 /// from its name, so it is always the same).
 pub fn of(name: &str) -> Character {
+    if let Some(c) = overrides().read().ok().and_then(|m| m.get(name.trim_start_matches("the ")).copied()) {
+        return c;
+    }
     use Trait::*;
     use UnitType as U;
     let key = name.trim_start_matches("the ");
     let (traits, unique) = match key {
         "Rome" => ([Militaristic, Commercial], U::Praetorian),
         "Carthage" => ([Commercial, Militaristic], U::Numidian),
+        "China" if crate::unit::civ3_mode() => ([Militaristic, Industrious], U::ChuKoNu),
         "China" => ([Militaristic, Scientific], U::ChuKoNu),
         "Egypt" => ([Religious, Industrious], U::RoyalChariot),
+        // GRIND: Conquests England is Commercial and Seafaring (https://civilization.fandom.com/wiki/Seafaring_(Civ3)).
+        "England" if crate::unit::civ3_mode() => ([Commercial, Seafaring], U::ManOWar),
         "England" => ([Commercial, Scientific], U::ManOWar),
+        // MODERN (Civ III mode): the Modern Nations pack in Civ III terms. The United Kingdom plays as Civ III's
+        // England (Commercial, Seafaring; Man-O-War); Mexico, which takes the Aztecs' place, as Civ III's
+        // Aztecs (Agricultural, Militaristic; Jaguar Warrior; https://civilization.fandom.com/wiki/Aztecs_(Civ3)).
+        // Canada, Brazil and Australia are not in Civ III and keep the repo's characters (proxy).
+        "United Kingdom" if crate::unit::civ3_mode() => ([Commercial, Seafaring], U::ManOWar),
+        "Mexico" if crate::unit::civ3_mode() => ([Agricultural, Militaristic], U::JaguarWarrior),
         "France" => ([Commercial, Religious], U::Musketeer),
         "Greece" => ([Scientific, Commercial], U::Hoplite),
         "India" => ([Religious, Commercial], U::WarElephant),
@@ -237,4 +289,136 @@ mod tests {
         assert!(of("Rome").admires(Building::Colossus) && !of("Rome").admires(Building::Oracle));
         assert_eq!(wonder_traits(Building::Leonardo), "Scientific and Industrious");
     }
+}
+
+// LOCAL BALANCE-SIM HOOK (not upstream): characters defined by a data pack at run time, by name.
+static OVERRIDES: std::sync::OnceLock<std::sync::RwLock<std::collections::HashMap<String, Character>>> = std::sync::OnceLock::new();
+fn overrides() -> &'static std::sync::RwLock<std::collections::HashMap<String, Character>> {
+    OVERRIDES.get_or_init(Default::default)
+}
+/// Registers (or replaces) the character of the people with this name.
+pub fn define(name: &str, character: Character) {
+    overrides().write().unwrap().insert(name.trim_start_matches("the ").to_string(), character);
+}
+impl Trait {
+    pub fn from_name(name: &str) -> Option<Trait> {
+        Trait::ALL.into_iter().find(|t| t.name().eq_ignore_ascii_case(name))
+    }
+}
+
+// LOCAL CIV III MODE helpers.
+/// Civ III's half-price buildings per trait (https://civilization.fandom.com/wiki/List_of_strengths_in_Civ3
+/// and the trait pages), limited to buildings this game has.
+pub fn civ3_cheap(ch: &Character, b: Building) -> bool {
+    use Building as B;
+    ch.traits.iter().any(|t| match t {
+        Trait::Militaristic => matches!(b, B::Barracks | B::Walls | B::Harbor | B::CoastalFortress | B::Airport),
+        Trait::Commercial => matches!(b, B::Marketplace | B::Bank | B::StockExchange | B::Harbor | B::Airport),
+        Trait::Scientific => matches!(b, B::Library | B::University | B::ResearchLab),
+        Trait::Religious => matches!(b, B::Temple | B::Cathedral),
+        Trait::Seafaring => matches!(b, B::Harbor | B::CoastalFortress),
+        // MODERN: Civ III's Agricultural half-price buildings (Aqueduct, Recycling Center; no Solar Plant here).
+        Trait::Agricultural => matches!(b, B::Aqueduct | B::RecyclingCenter),
+        _ => false,
+    })
+}
+thread_local! {
+    /// The character of the people whose city is producing (set around `City::process_production`).
+    pub static PRODUCING: std::cell::Cell<Option<Character>> = const { std::cell::Cell::new(None) };
+    /// Owners whose optimal city number is 25% higher (Commercial in Civ III mode).
+    pub static COMMERCIAL_OWNERS: std::cell::RefCell<std::collections::HashSet<u32>> = std::cell::RefCell::new(Default::default());
+}
+/// A building's cost for the people now producing it (half for its trait buildings in Civ III mode).
+pub fn building_cost(b: Building) -> u32 {
+    let base = b.cost();
+    if !crate::unit::civ3_mode() || b.is_wonder() {
+        return base;
+    }
+    match PRODUCING.with(|c| c.get()) {
+        Some(ch) if civ3_cheap(&ch, b) => base.div_ceil(2),
+        _ => base,
+    }
+}
+static WONDER_TRAITS: std::sync::Mutex<Option<std::collections::HashMap<u32, Vec<Trait>>>> = std::sync::Mutex::new(None);
+/// Civ III golden age by wonders: the people's great wonders, together, cover both its traits
+/// (https://civilization.fandom.com/wiki/Golden_Age_(Civ3)). Records `wonder` for `owner`.
+pub fn civ3_wonder_golden(owner: u32, ch: &Character, wonder: Building) -> bool {
+    let mut g = WONDER_TRAITS.lock().unwrap();
+    let seen = g.get_or_insert_with(Default::default).entry(owner).or_default();
+    seen.extend(of_wonder(wonder).iter().copied());
+    ch.traits.iter().all(|t| seen.contains(t))
+}
+pub fn civ3_reset() {
+    *WONDER_TRAITS.lock().unwrap() = None;
+    crate::building::CIV3_APOLLO.lock().unwrap().clear();
+}
+/// Civ III starting techs per trait, or the tech here that unlocks the same thing.
+pub fn civ3_start_techs(ch: &Character) -> Vec<crate::tech::Tech> {
+    use crate::tech::Tech;
+    ch.traits.iter().map(|t| match t {
+        // GRIND: Civ III's own starting techs now that the tree has them; Japan starts with The Wheel.
+        Trait::Militaristic if ch.unique == UnitType::Samurai => Tech::TheWheel,
+        Trait::Militaristic => Tech::WarriorCode,
+        Trait::Commercial => Tech::Alphabet,
+        Trait::Scientific => Tech::BronzeWorking,
+        Trait::Religious => Tech::CeremonialBurial,
+        Trait::Industrious => Tech::Masonry,
+        Trait::Agricultural => Tech::Pottery,
+        Trait::Seafaring => Tech::Alphabet,
+    }).chain(ch.has(Trait::Commercial).then_some(()).filter(|_| ch.has(Trait::Seafaring)).map(|_| Tech::Pottery)).collect()
+}
+
+/// GRIND (Civ III mode): the Golden Age wonder flags of Civ III (Conquests), from each trait page's
+/// "Wonders that may trigger Golden Age" list (https://civilization.fandom.com/wiki/Commercial_(Civ3),
+/// .../Industrious_(Civ3), .../Militaristic_(Civ3), .../Scientific_(Civ3), .../Religious_(Civ3),
+/// .../Seafaring_(Civ3)). Copernicus, Marco Polo, King Richard's, Shakespeare, Liberty and Eiffel carry no flag.
+pub fn civ3_of_wonder(wonder: Building) -> &'static [Trait] {
+    use Building as B;
+    use Trait::*;
+    match wonder {
+        // MODERN: Agricultural flags from https://civilization.fandom.com/wiki/Agricultural_(Civ3) (Pyramids,
+        // Hanging Gardens, Hoover Dam, Internet, Cure for Cancer; Universal Suffrage is not in this game).
+        B::Pyramids => &[Industrious, Religious, Agricultural],
+        B::GreatLibrary => &[Scientific],
+        B::HangingGardens => &[Industrious, Agricultural],
+        B::Colossus => &[Commercial, Seafaring],
+        B::Oracle => &[Religious],
+        B::GreatLighthouse => &[Commercial, Seafaring],
+        B::GreatWall => &[Militaristic, Industrious],
+        B::StatueOfZeus => &[Militaristic, Religious],
+        B::Mausoleum => &[Scientific, Seafaring],
+        B::SunTzu => &[Militaristic],
+        B::Michelangelo => &[Religious],
+        B::Leonardo => &[Militaristic],
+        B::Bach => &[Religious],
+        B::Magellan => &[Commercial, Seafaring],
+        B::Newton => &[Scientific],
+        B::AdamSmith => &[Commercial, Seafaring],
+        B::Darwin => &[Scientific],
+        B::HooverDam => &[Industrious, Agricultural],
+        B::Internet => &[Commercial, Industrious, Militaristic, Scientific, Religious, Seafaring, Agricultural],
+        B::Apollo => &[Scientific],
+        B::CureForCancer => &[Scientific, Agricultural],
+        B::Manhattan => &[Militaristic, Industrious],
+        B::UnitedNations => &[Commercial],
+        _ => &[],
+    }
+}
+
+thread_local! {
+    /// GRIND: owners with the Seafaring trait (set each turn in Civ III mode).
+    pub static SEAFARING_OWNERS: std::cell::RefCell<std::collections::HashSet<u32>> = std::cell::RefCell::new(Default::default());
+    /// GRIND: the city whose books are being drawn is a Seafaring coastal city (+1 commerce).
+    pub static SEAFARING_COAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+/// GRIND (Civ III mode): a unique unit is trained at its own Civ III cost, not its base unit's.
+pub fn unit_cost(u: crate::unit::UnitType) -> u32 {
+    if crate::unit::civ3_mode() {
+        if let Some(ch) = PRODUCING.with(|c| c.get()) {
+            if ch.unique.unique_base() == Some(u) {
+                return ch.unique.cost();
+            }
+        }
+    }
+    u.cost()
 }

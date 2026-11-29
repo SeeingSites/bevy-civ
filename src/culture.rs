@@ -22,12 +22,22 @@ pub const CITY_VICTORY_MIN_CITIES: usize = 8;
 
 /// Culture a cultural victory takes in a game of `last_turn` turns (60,000 in a 400-turn game).
 pub fn victory_culture(last_turn: u32) -> u32 {
+    // LOCAL CIV III MODE: 100,000 for a people (https://civilization.fandom.com/wiki/Victory_(Civ3)).
+    if crate::unit::civ3_mode() {
+        let _ = last_turn;
+        return 100_000;
+    }
     VICTORY_CULTURE * last_turn.max(100) / 400
 }
 
 /// Culture a single city needs for a cultural victory in a game of `last_turn` turns (15,000 in a
 /// 400-turn game).
 pub fn city_victory_culture(last_turn: u32) -> u32 {
+    // LOCAL CIV III MODE: 20,000 for one city.
+    if crate::unit::civ3_mode() {
+        let _ = last_turn;
+        return 20_000;
+    }
     CITY_VICTORY_CULTURE * last_turn.max(100) / 400
 }
 /// Chance a city in disorder next to a far greater culture defects each turn (before the
@@ -168,6 +178,10 @@ impl CultureLedger {
 
     /// Culture a city earns each turn now (see [`per_turn`]), in a game of `last_turn` turns.
     pub fn earned(&self, city: Hex, buildings: &[Building], capital: bool, turn: u32, last_turn: u32) -> u32 {
+        if crate::unit::civ3_mode() {
+            // LOCAL CIV III MODE: culture doubles once a building has stood 1,000 years on Civ III's calendar.
+            return per_turn(buildings, capital, |b| civ3_year(turn) - civ3_year(turn - self.age(city, b, turn)), 1_000);
+        }
         per_turn(buildings, capital, |b| self.age(city, b, turn), historic_after(last_turn))
     }
 
@@ -181,7 +195,9 @@ impl CultureLedger {
 pub fn cultural_winner(totals: &HashMap<u32, u32>, threshold: u32) -> Option<u32> {
     let (leader, best) = totals.iter().max_by_key(|(_, c)| **c).map(|(o, c)| (*o, *c))?;
     let second = totals.iter().filter(|(o, _)| **o != leader).map(|(_, c)| *c).max().unwrap_or(0);
-    (best >= threshold && best * 10 >= second * VICTORY_LEAD_TENTHS).then_some(leader)
+    // LOCAL CIV III MODE: at least twice any rival.
+    let lead = if crate::unit::civ3_mode() { 20 } else { VICTORY_LEAD_TENTHS };
+    (best >= threshold && best * 10 >= second * lead).then_some(leader)
 }
 
 impl CultureLedger {
@@ -194,7 +210,8 @@ impl CultureLedger {
             // One great city wins only for a people of some size and standing, not a city-state.
             let cities = owners.iter().filter(|(_, o)| *o == owner).count();
             let total = self.totals(owners.iter().copied()).get(&owner).copied().unwrap_or(0);
-            (points >= city_victory_culture(last_turn) && cities >= CITY_VICTORY_MIN_CITIES && total >= victory_culture(last_turn) / 2).then_some(owner)
+            // LOCAL CIV III MODE: one city of 20,000 wins outright, as in Civ III.
+            (points >= city_victory_culture(last_turn) && (crate::unit::civ3_mode() || (cities >= CITY_VICTORY_MIN_CITIES && total >= victory_culture(last_turn) / 2))).then_some(owner)
         })
     }
 
@@ -297,4 +314,19 @@ mod tests {
         old.seed(&owners);
         assert_eq!((old.of_people(2), old.held_by(city, 2)), (5_000, 5_000));
     }
+}
+
+/// LOCAL CIV III MODE: years since 4000 BC at the start of `turn` on Civ III's calendar (50 years a
+/// turn for turns 1-25, 40 to 50, 25 to 90, 20 to 140, 10 to 240, 5 to 340, 2 to 440, then 1;
+/// 540 turns reach 2050 AD; https://teemo.dev/game-design/civilization-3/systems/turn-structure-and-calendar/).
+pub fn civ3_year(turn: u32) -> u32 {
+    const SEG: [(u32, u32); 7] = [(25, 50), (25, 40), (40, 25), (50, 20), (100, 10), (100, 5), (100, 2)];
+    let mut left = turn;
+    let mut years = 0;
+    for (n, y) in SEG {
+        let k = left.min(n);
+        years += k * y;
+        left -= k;
+    }
+    years + left
 }

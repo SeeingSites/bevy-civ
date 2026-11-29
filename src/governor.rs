@@ -92,7 +92,8 @@ fn can_train(unit: UnitType, city: &CityView, civ: &CivView, supplies: &Supplies
 pub fn can_build(building: &Building, city: &CityView, civ: &CivView, supplies: &Supplies) -> bool {
     !city.built.contains(building)
         && !(building.is_wonder() && civ.wonders_taken.contains(building))
-        && (!building.is_spaceship_part() || (city.built.contains(&Building::Factory) && civ.space_parts.contains(building)))
+        // LOCAL CIV III MODE: Civ III's spaceship parts need no Factory (they need Aluminum, which this game lacks).
+        && (!building.is_spaceship_part() || ((bevy_civ::unit::civ3_mode() || city.built.contains(&Building::Factory)) && civ.space_parts.contains(building)))
         && building.required_wonder().is_none_or(|w| civ.wonders_taken.contains(&w))
         && building.required_tech().is_none_or(|t| civ.tech.researched.contains(&t))
         && supplies.has(city.position, building.required_resources())
@@ -101,13 +102,23 @@ pub fn can_build(building: &Building, city: &CityView, civ: &CivView, supplies: 
         && building.required_building().is_none_or(|b| city.built.contains(&b))
 }
 
+thread_local! {
+    /// LOCAL A/B (BALANCE_OWN_ROSTER=1): the unique unit of the people being governed, so the
+    /// governor scores its base by the unique's own stats.
+    pub static OWN_UNIQUE: std::cell::Cell<Option<UnitType>> = const { std::cell::Cell::new(None) };
+}
+
+fn as_built(u: UnitType) -> UnitType {
+    OWN_UNIQUE.with(|c| c.get()).filter(|q| q.unique_base() == Some(u)).unwrap_or(u)
+}
+
 /// The unit that holds a city best.
 pub fn best_defender(city: &CityView, civ: &CivView, supplies: &Supplies) -> UnitType {
     UnitType::ALL
         .into_iter()
         .filter(|u| u.is_army() && can_train(*u, city, civ, supplies))
         .max_by(|a, b| {
-            let score = |u: &UnitType| u.stats().1 as f32 + u.stats().0 as f32 * 0.1 - u.cost() as f32 * 0.001;
+            let score = |u: &UnitType| { let u = &as_built(*u); u.stats().1 as f32 + u.stats().0 as f32 * 0.1 - u.cost() as f32 * 0.001 };
             score(a).total_cmp(&score(b))
         })
         .unwrap_or(UnitType::Warrior)
@@ -119,7 +130,7 @@ pub fn best_attacker(city: &CityView, civ: &CivView, supplies: &Supplies) -> Uni
         .into_iter()
         .filter(|u| u.is_army() && can_train(*u, city, civ, supplies))
         .max_by(|a, b| {
-            let score = |u: &UnitType| u.stats().0 as f32 + u.stats().1 as f32 * 0.4 + u.stats().2 as f32 * 0.5;
+            let score = |u: &UnitType| { let own = OWN_UNIQUE.with(|c| c.get()).is_some(); let u = &as_built(*u); u.stats().0 as f32 + u.stats().1 as f32 * 0.4 + u.stats().2 as f32 * 0.5 - if own { u.cost() as f32 * 0.001 } else { 0.0 } };
             score(a).total_cmp(&score(b))
         })
         .unwrap_or(UnitType::Warrior)

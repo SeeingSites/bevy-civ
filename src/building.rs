@@ -218,6 +218,11 @@ impl Building {
             Building::Colosseum => 70,
             Building::Cathedral => 100,
             Building::SewerSystem => 100,
+            // LOCAL BALANCE_CIV3_SPACE=1: Civ III's ten parts total 3,200 shields; this game's ship
+            // is 4 structures + 2 components + 2 modules (1,520), so costs scale x2.1 to total 3,200.
+            Building::SpaceStructure if civ3_space() => 340,
+            Building::SpaceComponent if civ3_space() => 420,
+            Building::SpaceModule if civ3_space() => 500,
             Building::SpaceStructure => 160,
             Building::SpaceComponent => 200,
             Building::SpaceModule => 240,
@@ -246,6 +251,8 @@ impl Building {
             Building::HooverDam => 450,
             Building::Eiffel => 400,
             Building::Internet => 600,
+            // GRIND: Civ III Apollo Program costs 500 (https://civilization.fandom.com/wiki/Apollo_Program_(Civ3)).
+            Building::Apollo if crate::unit::civ3_mode() => 500,
             Building::Apollo => 600,
             Building::CureForCancer => 700,
             Building::OffshorePlatform => 200,
@@ -341,6 +348,8 @@ impl Building {
     pub fn required_resources(&self) -> &'static [crate::terrain::Resource] {
         use crate::terrain::Resource;
         match self {
+            // LOCAL CIV III MODE: Civ III's Factory needs Iron only (https://civilization.fandom.com/wiki/Factory_(Civ3)).
+            Building::Factory if crate::unit::civ3_mode() => &[Resource::Iron],
             Building::Factory => &[Resource::Coal, Resource::Iron],
             Building::Colossus => &[Resource::Iron],
             Building::IronWorks => &[Resource::Coal, Resource::Iron],
@@ -759,4 +768,26 @@ mod finance_tests {
         assert_eq!(Building::Bank.required_building(), Some(Building::Marketplace));
         assert_eq!(Building::Bank.required_tech(), Some(crate::tech::Tech::Banking));
     }
+}
+
+/// LOCAL (off by default): Civ III spaceship part costs (3,200 shields in total).
+pub fn civ3_space() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // GRIND: folded into Civ III mode (BALANCE_CIV3_SPACE still works on its own).
+    *ON.get_or_init(|| std::env::var_os("BALANCE_CIV3_SPACE").is_some() || crate::unit::civ3_mode())
+}
+
+/// LOCAL CIV III MODE: the Apollo Program is a Small Wonder in Civ III (each people builds its own;
+/// https://civilization.fandom.com/wiki/Apollo_Program_(Civ3)). Owners that have built one.
+pub static CIV3_APOLLO: std::sync::Mutex<std::collections::BTreeSet<u32>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+/// The wonders `owner` may treat as taken: in Civ III mode the Apollo Program counts only if `owner` built one.
+pub fn civ3_wonders_view(owner: u32, taken: &std::collections::HashSet<Building>) -> std::collections::HashSet<Building> {
+    let mut v = taken.clone();
+    if crate::unit::civ3_mode() {
+        v.remove(&Building::Apollo);
+        if CIV3_APOLLO.lock().unwrap().contains(&owner) {
+            v.insert(Building::Apollo);
+        }
+    }
+    v
 }

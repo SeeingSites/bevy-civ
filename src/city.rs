@@ -243,8 +243,8 @@ impl City {
             return None;
         };
         let cost = match item {
-            ProductionItem::Unit(u) => u.cost(),
-            ProductionItem::Building(b) => b.cost(),
+            ProductionItem::Unit(u) => crate::traits::unit_cost(*u),
+            ProductionItem::Building(b) => crate::traits::building_cost(*b),
         };
         let prod = self.production_per_turn(buildings, waste);
         self.production_progress += prod;

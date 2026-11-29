@@ -202,6 +202,8 @@ pub struct AiAttack {
     pub target: Hex,
     /// A gun's bombardment rather than an attack (resolved first).
     pub bombard: bool,
+    /// GRIND (Civ III mode): where the attacker falls back after the fight, if it has moves to spare.
+    pub withdraw: Option<Hex>,
 }
 
 /// Safety margin on the number of attackers a siege needs.
@@ -211,6 +213,14 @@ pub const SIEGE_MAX: f32 = 8.0;
 /// The chance of winning a cautious leader's troops want before they attack (warlike leaders
 /// attack whatever stands in their way).
 pub const CAUTIOUS_ODDS: f64 = 0.5;
+/// GRIND (Civ III mode): the odds a leader wants before attacking: 50% for a cautious one, falling
+/// to 26% for the most warlike (0.9). Outside Civ III mode it is always `CAUTIOUS_ODDS`.
+pub fn attack_odds(aggression: f32) -> f64 {
+    if !crate::unit::civ3_mode() {
+        return CAUTIOUS_ODDS;
+    }
+    (CAUTIOUS_ODDS - 0.6 * (f64::from(aggression) - 0.5)).clamp(0.2, CAUTIOUS_ODDS)
+}
 /// A city with enemy troops this close keeps two defenders instead of one.
 pub const MENACE_RANGE: i32 = 2;
 /// A people with this many cities or fewer keeps one more defender in each.
@@ -651,11 +661,18 @@ pub fn process_ai_turn(
         // Ships and aircraft hunt enemies that come within reach and otherwise stay at their base.
         if unit.unit_type.domain() != Domain::Land {
             let flying = unit.unit_type.domain() == Domain::Air;
+            let kind = unit.unit_type;
             let ports: std::collections::HashSet<Hex> = city_positions.iter().filter(|(_, o)| *o == owner).map(|(p, _)| *p).collect();
             let airfields: Vec<Hex> = ports.iter().copied().chain(carriers.iter().filter(|(_, o)| *o == owner).map(|(p, _)| *p)).collect();
             let in_reach = |hex: Hex| {
                 if flying {
-                    airfields.iter().any(|p| p.distance_to(hex) <= AIR_RANGE)
+                    // GRIND (Civ III mode): Civ III operational ranges (Fighter 6, Bomber 10), and a
+                    // fighter never attacks a land unit (in Civ III it can only bombard one).
+                    let range = if crate::unit::civ3_mode() { kind.stats().2 as i32 } else { AIR_RANGE };
+                    if crate::unit::civ3_mode() && kind == crate::unit::UnitType::Fighter && is_land(hex) {
+                        return false;
+                    }
+                    airfields.iter().any(|p| p.distance_to(hex) <= range)
                 } else {
                     // A ship can strike anything at sea or on the shore.
                     !is_land(hex) || hex.all_neighbors().iter().any(|n| !is_land(*n))
@@ -676,7 +693,7 @@ pub fn process_ai_turn(
                     }
                     if occupied.get(&next).is_some_and(|(other, _)| *other != owner) {
                         if Some(next) == prey {
-                            attacks.push(AiAttack { attacker: entity, target: next, bombard: false });
+                            attacks.push(AiAttack { attacker: entity, target: next, bombard: false, withdraw: None });
                             unit.end_move();
                         }
                         break;
@@ -706,7 +723,7 @@ pub fn process_ai_turn(
                 .max_by_key(|(at, (g, _, _))| (city_positions.iter().any(|(p, _)| p == *at), g.kind.stats().1 * 10 + g.hp, at.x, at.y))
                 .map(|(at, _)| *at);
             if let Some(target) = target {
-                attacks.push(AiAttack { attacker: entity, target, bombard: true });
+                attacks.push(AiAttack { attacker: entity, target, bombard: true, withdraw: None });
                 unit.end_move();
                 continue;
             }
@@ -803,6 +820,7 @@ pub fn process_ai_turn(
                 unit_snapshots.iter().filter(|(_, other, strength)| *strength > 0.0 && hostile(owner, *other)).map(|(pos, _, _)| *pos).collect()
             });
             if let Some(path) = find_route_on(here, target, &terrain_at, &roads, travel) {
+                let mut prev = unit.position;
                 for next in path.into_iter().skip(1) {
                     if !unit.can_move() || (unit.unit_type.ability() != Some(crate::unit::Ability::Outrider) && zoc_blocks(unit.position, next, enemy_armies)) {
                         break;
@@ -823,10 +841,14 @@ pub fn process_ai_turn(
                             // the garrison down. Otherwise hold position.
                             let good_odds = guards.get(&next).is_some_and(|(guard, dug_in, _)| {
                                 let me = Side { kind: unit.unit_type, hp: unit.hp, level: unit.level, led: false, members: unit.members() };
-                                odds(&me, guard, &Ground { fortified: *dug_in, ..ground_at(next) }).win >= CAUTIOUS_ODDS
+                                odds(&me, guard, &Ground { fortified: *dug_in, ..ground_at(next) }).win >= attack_odds(aggression)
                             });
-                            if hostile(owner, *other) && (aggression > 0.6 || good_odds || siege == Some(next)) {
-                                attacks.push(AiAttack { attacker: entity, target: next, bombard: false });
+                            // GRIND (Civ III mode): a warlike leader still attacks at long odds, but no longer at any odds.
+                            let bold = aggression > 0.6 && !crate::unit::civ3_mode();
+                            if hostile(owner, *other) && (bold || good_odds || siege == Some(next)) {
+                                // GRIND (Civ III mode): a unit with moves to spare after the attack falls back to the tile it came from.
+                                let withdraw = (crate::unit::civ3_mode() && unit.movement_left > 1 && prev != unit.position).then_some(prev);
+                                attacks.push(AiAttack { attacker: entity, target: next, bombard: false, withdraw });
                                 unit.end_move();
                             }
                             break;
@@ -834,6 +856,7 @@ pub fn process_ai_turn(
                         _ => {
                             // Roads speed the march; boarding or leaving a ship takes the rest of the turn.
                             let cost = if boarding { StepCost::EndsTurn } else { land_step(unit.position, next, terrain_at.get(&next).copied(), &roads, true) };
+                            prev = unit.position;
                             unit.step(next, cost);
                         }
                     }
