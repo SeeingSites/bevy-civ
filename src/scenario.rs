@@ -26,7 +26,10 @@ pub struct Scenario {
     pub blurb: String,
     pub start_year: i32,
     pub years_per_turn: i32,
+    /// As written in the scenario files; the map's size comes from its rows.
+    #[allow(dead_code)]
     pub width: i32,
+    #[allow(dead_code)]
     pub height: i32,
     /// One string per map row; `~` water, `g` grass, `p` plains, `d` desert, `f` forest, `h` hills, `m` mountain.
     pub rows: Vec<String>,

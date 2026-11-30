@@ -34,6 +34,7 @@ const AUTOSAVE: &str = "autosave.json";
 /// An online game's own copy (never offered by Continue: its turn could be out of date).
 const AUTOSAVE_ONLINE: &str = "autosave-online.json";
 /// Where a file is written on the desktop (and read by Load there).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const SAVE_FILE: &str = "savegame.json";
 
 #[derive(Clone, Serialize, Deserialize)]
