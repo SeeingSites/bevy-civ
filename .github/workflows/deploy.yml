@@ -34,7 +34,8 @@ jobs:
             ${{ runner.os }}-cargo-test-
 
       - name: Rust tests
-        run: cargo test --release
+        # Without audio, as the balance smoke builds (the runner has no ALSA headers).
+        run: cargo test --locked --release --no-default-features --features full
 
       - uses: actions/setup-node@v4
         with:
