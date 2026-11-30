@@ -21,13 +21,6 @@ impl Government {
             Government::Democracy => 1.5,
         }
     }
-    fn name(self) -> &'static str {
-        match self {
-            Government::Despotism => "Despotism",
-            Government::Monarchy => "Monarchy",
-            Government::Democracy => "Democracy",
-        }
-    }
 }
 
 #[derive(Clone)]

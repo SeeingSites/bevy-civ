@@ -357,21 +357,6 @@ impl CityTab {
     }
 }
 
-/// What a building adds to its city, e.g. "+2 food, +1 gold".
-fn building_effect(building: &Building) -> String {
-    [
-        (building.food_bonus(), "food"),
-        (building.production_bonus(), "shields"),
-        (building.science_bonus(), "science"),
-        (building.gold_bonus(), "gold"),
-    ]
-    .into_iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(n, what)| format!("+{n} {what}"))
-    .collect::<Vec<_>>()
-    .join(", ")
-}
-
 /// What the start menu is showing.
 #[derive(Resource, Default)]
 pub struct MenuState {
@@ -3528,6 +3513,8 @@ pub fn rebuild_menu(
                         }
                     });
                     // Online play, as correspondence chess: the first peoples are humans, invited by link.
+                    // Only the web page has the lobby and the server, so the desktop game plays alone.
+                    if cfg!(target_arch = "wasm32") {
                     w.spawn(label(&art.font_title, "Online players", 17.0, INK_SOFT));
                     w.spawn(row(6.0)).with_children(|r| {
                         for n in [0, 2, 3, 4] {
@@ -3537,6 +3524,7 @@ pub fn rebuild_menu(
                     });
                     if menu.online > 0 {
                         w.spawn(label(&art.font_body, "You lead the people chosen; the next peoples in the list go to the friends you invite. After your first turn you get a link for each.", 14.0, INK_SOFT));
+                    }
                     }
                     // A New World can be made smaller or larger, with fewer or more peoples.
                     if scenario.rows.is_empty() {

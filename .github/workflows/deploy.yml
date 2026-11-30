@@ -2,6 +2,7 @@ name: Deploy to Cloudflare
 
 # Builds and deploys the browser game on every push to main (or on demand). Pull requests are not
 # built here: changes are tested before they are merged, and each build costs Actions minutes.
+# The tests run again before every deploy, and database migrations are applied before the Worker.
 on:
   push:
     branches: [main]
@@ -12,7 +13,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The game's and the server's tests: a failing test stops the deploy.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-test-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-test-
+
+      - name: Rust tests
+        run: cargo test --release
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Server tests
+        run: npm test
+
   web:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -49,6 +84,14 @@ jobs:
 
       - name: Build web bundle
         run: npm run build
+
+      # Schema first: a new Worker may need columns the old one did not (migrations/ only add).
+      - name: Apply database migrations
+        if: github.event_name != 'pull_request'
+        run: npx wrangler d1 migrations apply bevy-civ-players --remote
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
       - name: Deploy
         if: github.event_name != 'pull_request'
