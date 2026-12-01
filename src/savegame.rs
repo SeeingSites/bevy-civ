@@ -604,7 +604,10 @@ mod tests {
         assert_eq!(game.diplomacy.get_treaty(0, 2), Treaty::War);
         assert_eq!((game.log.len(), game.seats.len(), game.seats[0].id), (0, 1, 2));
         assert_eq!(game.culture.of_people(2), 77);
+        // The score is the new seat 0's (who has no cities here), not the old one's.
+        assert_eq!(game.state.score.population, 0);
         crate::online::swap_seat(&mut game, 2);
+        assert_eq!(game.state.score.population, 6);
         assert_eq!((game.state.gold, game.cities[0].city.owner, game.units[0].unit.owner), (10, 0, 0));
         assert_eq!((game.log.clone(), game.seats.len(), game.seats[0].id), (vec!["hello".to_string()], 1, 2));
         assert_eq!(game.civs.players.iter().map(|c| (c.id, c.gold)).collect::<Vec<_>>(), vec![(0, 0), (2, 55)]);
