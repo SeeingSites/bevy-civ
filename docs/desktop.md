@@ -43,8 +43,25 @@ Desktop builds keep the automatic save, Save/Load files and settings in the play
 `BEVY_CIV_DATA_DIR` overrides it. Files from earlier builds, which wrote to the folder the game was
 started from, are still read from there until the game saves over them.
 
+## Online play
+
+The desktop game plays online games with the same server and invitation links as the browser, so
+desktop and browser players can share a game.
+
+- **Start one**: choose Online players when starting a game. After your first turn the game is
+  created on the server; the invitation links are copied to the clipboard and saved as
+  `invitations-<game>.txt` in the save folder. Send each friend their link.
+- **Join**: copy the invitation link a friend sent, then press **Join from copied link** on the start
+  menu. (A browser player can instead just open the link.)
+- **Play**: the start menu lists your games and whose move it is (Refresh asks again); **Play your
+  move** loads the latest turn. Ending your turn sends it and takes you back to the start menu.
+- Your games are listed in `online-games.json` in the save folder; it holds the secret that lets you
+  move, so do not share it.
+- `BEVY_CIV_SERVER` points the game at another server (e.g. a local `wrangler dev`).
+
+Resigning, handing a late player to the computer and deleting a game are on the web page only for
+now: open the game's invitation link in a browser to use them.
+
 ## Not yet on desktop
 
-- **Online play** is only in the browser, which has the lobby and invitation links; the desktop
-  menu does not offer it.
 - **Gamepads** are not supported (needed for Steam Deck verification and consoles).

@@ -284,6 +284,12 @@ pub fn take_import() -> Option<String> {
     platform::take_import()
 }
 
+/// Desktop: hands the menu a game to load (an online game just fetched from the server).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn import_text(text: String) {
+    platform::import_text(text);
+}
+
 /// Builds the saved world when the game starts from a loaded file.
 pub fn restore_world(
     mut commands: Commands,
@@ -430,9 +436,14 @@ mod platform {
         IMPORT.lock().unwrap().take()
     }
 
-    /// Desktop: online play goes through the browser; the turn is written beside the save.
-    pub fn upload(game: &str, _token: &str, turn: u32, json: &str) {
-        let _ = std::fs::write(bevy_civ::save::data_path(&format!("online-{game}-turn-{turn}.json")), json);
+    /// A game to load from elsewhere (an online game just fetched): the menu picks it up.
+    pub fn import_text(text: String) {
+        *IMPORT.lock().unwrap() = Some(text);
+    }
+
+    /// Desktop: the turn goes to the server (see `online_net`).
+    pub fn upload(game: &str, token: &str, turn: u32, json: &str) {
+        crate::online_net::upload(game, token, turn, json);
     }
 }
 

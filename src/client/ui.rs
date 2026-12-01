@@ -429,6 +429,15 @@ pub enum Command {
     PickPeoples(usize),
     PickBarbarians(u8),
     PickOnline(usize),
+    /// Desktop online games: play your move, forget a game, join from the clipboard, ask again.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    OnlinePlay(usize),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    OnlineForget(usize),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    OnlineJoin,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    OnlineRefresh,
     StartGame,
     BackToPeoples,
 }
@@ -3302,6 +3311,16 @@ pub fn button_actions(
             Command::PickPeoples(n) => menu.peoples = Some(*n),
             Command::PickBarbarians(level) => menu.barbarians = Some(*level),
             Command::PickOnline(n) => menu.online = *n,
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::OnlinePlay(i) => crate::online_net::play(*i),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::OnlineForget(i) => crate::online_net::forget(*i),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::OnlineJoin => crate::online_net::join_from_clipboard(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::OnlineRefresh => crate::online_net::refresh(),
+            #[cfg(target_arch = "wasm32")]
+            Command::OnlinePlay(_) | Command::OnlineForget(_) | Command::OnlineJoin | Command::OnlineRefresh => {}
             Command::StartGame => {
                 if let (Some(scenario), Some(civ)) = (menu.scenario.and_then(|i| menu.catalog.get(i)), menu.civ) {
                     let last_turn = if menu.last_turn == 0 { crate::LAST_TURN } else { menu.last_turn };
@@ -3435,6 +3454,36 @@ pub fn rebuild_menu(
                     if let Some(notice) = &menu.notice {
                         w.spawn(label(&art.font_bold, notice.clone(), 15.0, INK));
                     }
+                    // Desktop online games (the web page lists them beside the game instead).
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        let (entries, rows, notice) = crate::online_net::snapshot();
+                        w.spawn(label(&art.font_title, "Online games", 20.0, INK_SOFT));
+                        for (i, _) in entries.iter().enumerate() {
+                            let row_info = rows.get(i).cloned().unwrap_or_default();
+                            w.spawn(row(8.0)).with_children(|r| {
+                                r.spawn(label(&art.font_body, row_info.text.clone(), 15.0, INK));
+                                if row_info.your_move {
+                                    button(r, art, "Play your move", Command::OnlinePlay(i), GREEN, 14.0);
+                                }
+                                if row_info.gone {
+                                    button(r, art, "Forget", Command::OnlineForget(i), BRONZE, 14.0);
+                                }
+                            });
+                        }
+                        if entries.is_empty() {
+                            w.spawn(label(&art.font_body, "Start one with Online players below, or copy a friend's invitation link and press Join.", 14.0, INK_SOFT));
+                        }
+                        w.spawn(row(8.0)).with_children(|r| {
+                            button(r, art, "Join from copied link", Command::OnlineJoin, BRONZE, 14.0);
+                            if !entries.is_empty() {
+                                button(r, art, "Refresh", Command::OnlineRefresh, BRONZE, 14.0);
+                            }
+                        });
+                        if let Some(notice) = notice {
+                            w.spawn(label(&art.font_bold, notice, 15.0, INK));
+                        }
+                    }
                     w.spawn(label(&art.font_body, "Or choose a world to rule.", 18.0, INK_SOFT));
                     // The Rise of Rome is recommended to beginners only where this game offers it.
                     let rome = menu.catalog.iter().any(|s| s.id == "rome");
@@ -3513,8 +3562,7 @@ pub fn rebuild_menu(
                         }
                     });
                     // Online play, as correspondence chess: the first peoples are humans, invited by link.
-                    // Only the web page has the lobby and the server, so the desktop game plays alone.
-                    if cfg!(target_arch = "wasm32") {
+                    {
                     w.spawn(label(&art.font_title, "Online players", 17.0, INK_SOFT));
                     w.spawn(row(6.0)).with_children(|r| {
                         for n in [0, 2, 3, 4] {

@@ -165,6 +165,9 @@ pub struct ClientPlugin;
 impl Plugin for ClientPlugin {
     fn build(&self, app: &mut App) {
         let playing = in_state(crate::AppState::Playing);
+        // Desktop online play: the server's answers redraw the menu and reach the game's log.
+        #[cfg(not(target_arch = "wasm32"))]
+        app.add_systems(Update, crate::online_net::poll).add_systems(OnEnter(crate::AppState::Menu), crate::online_net::on_menu);
         app.add_plugins((sfx::SfxPlugin, layout::LayoutPlugin))
             .init_resource::<map::Hovered>()
             .init_resource::<input::Pointer>()
