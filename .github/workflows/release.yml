@@ -24,7 +24,7 @@ jobs:
             name: linux-x86_64
           - os: windows-latest
             name: windows-x86_64
-          - os: macos-14
+          - os: macos-latest
             name: macos-universal
     runs-on: ${{ matrix.os }}
     steps:
@@ -33,7 +33,7 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.os == 'macos-14' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+          targets: ${{ matrix.name == 'macos-universal' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Cache cargo
         uses: actions/cache@v4
