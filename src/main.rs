@@ -1,3 +1,7 @@
+// Windows release builds open no console window beside the game (the command-line tools such as
+// --balance print nothing there; run a debug build for them).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 //! Bevy Civ — game setup, turn processing and player orders.
 //! Everything visual (sprites, camera, interface) lives in `client`.
 
