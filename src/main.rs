@@ -123,6 +123,8 @@ mod client;
 mod foreign;
 mod governor;
 mod online;
+#[cfg(not(target_arch = "wasm32"))]
+mod online_net;
 mod savegame;
 mod scenario;
 mod supply;

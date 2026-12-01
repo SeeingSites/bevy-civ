@@ -2,13 +2,13 @@ name: Desktop release
 
 # Builds the desktop game for Windows, macOS (one universal app for Apple silicon and Intel) and
 # Linux. A tag like v0.2.0 publishes them as a GitHub Release; a pull request that changes this
-# file, or a manual run, only builds them (downloadable from the run's artifacts).
+# file or the dependencies, or a manual run, only builds them (downloadable from the run's artifacts).
 # The builds are not signed: macOS and Windows warn before the first launch (see docs/desktop.md).
 on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", "Cargo.toml", "Cargo.lock"]
   workflow_dispatch:
 
 permissions:

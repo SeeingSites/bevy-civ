@@ -52,6 +52,14 @@ path = "src/main.rs"
 required-features = ["full"]
 
 # Web build: the `rand`/`ahash` dependency chain needs a JS-backed entropy source.
+# Desktop online play (src/online_net.rs): HTTPS to the game's server, gzip, and the clipboard for
+# invitation links.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ureq = { version = "2", features = ["json", "native-certs", "proxy-from-env"] }
+flate2 = "1"
+base64 = "0.21"
+arboard = { version = "3", default-features = false }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
 getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
