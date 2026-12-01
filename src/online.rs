@@ -262,4 +262,10 @@ pub fn swap_seat(save: &mut SaveGame, k: u32) {
     for unit in &mut save.units {
         unit.unit.owner = swap_id(unit.unit.owner, k);
     }
+
+    // The score shown is seat 0's, worked out at the end of the round by whoever ran it: work it
+    // out again for the seat now at 0.
+    let buildings: Vec<bevy_civ::building::CityBuildings> =
+        save.cities.iter().map(|c| bevy_civ::building::CityBuildings { buildings: c.buildings.clone() }).collect();
+    save.state.score = bevy_civ::score::Score::calculate(save.cities.iter().map(|c| &c.city).zip(buildings.iter()), &save.tech, &save.state.objectives);
 }
