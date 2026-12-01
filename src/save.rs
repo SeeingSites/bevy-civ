@@ -16,14 +16,49 @@ pub struct SaveData {
 const SAVE_KEY: &str = "save.json";
 
 /// Native: a `save.json` file in the working directory.
+/// Desktop: the folder where the game keeps saves and settings, made if missing. The player's own
+/// application data folder (`%APPDATA%\\Bevy Civ` on Windows, `~/Library/Application Support/Bevy Civ`
+/// on macOS, `$XDG_DATA_HOME/bevy-civ` or `~/.local/share/bevy-civ` elsewhere), or
+/// `BEVY_CIV_DATA_DIR` when set. An installed game cannot write beside itself.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn data_dir() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = env("BEVY_CIV_DATA_DIR").unwrap_or_else(|| {
+        if cfg!(windows) {
+            env("APPDATA").map(|d| d.join("Bevy Civ"))
+        } else if cfg!(target_os = "macos") {
+            env("HOME").map(|h| h.join("Library/Application Support/Bevy Civ"))
+        } else {
+            env("XDG_DATA_HOME").or_else(|| env("HOME").map(|h| h.join(".local/share"))).map(|d| d.join("bevy-civ"))
+        }
+        .unwrap_or_else(|| PathBuf::from("."))
+    });
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// Desktop: where a file of the game's own lives (see [`data_dir`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn data_path(name: &str) -> std::path::PathBuf {
+    data_dir().join(name)
+}
+
+/// Desktop: reads one of the game's files, falling back to the folder the game was started from
+/// (where versions before the data folder kept them).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_data(name: &str) -> Option<String> {
+    std::fs::read_to_string(data_path(name)).ok().or_else(|| std::fs::read_to_string(name).ok())
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod storage {
     pub fn write(key: &str, json: &str) -> bool {
-        std::fs::write(key, json).is_ok()
+        std::fs::write(super::data_path(key), json).is_ok()
     }
 
     pub fn read(key: &str) -> Option<String> {
-        std::fs::read_to_string(key).ok()
+        super::read_data(key)
     }
 }
 

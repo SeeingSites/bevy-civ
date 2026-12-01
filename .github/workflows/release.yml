@@ -1,0 +1,133 @@
+name: Desktop release
+
+# Builds the desktop game for Windows, macOS (one universal app for Apple silicon and Intel) and
+# Linux. A tag like v0.2.0 publishes them as a GitHub Release; a pull request that changes this
+# file, or a manual run, only builds them (downloadable from the run's artifacts).
+# The builds are not signed: macOS and Windows warn before the first launch (see docs/desktop.md).
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            name: linux-x86_64
+          - os: windows-latest
+            name: windows-x86_64
+          - os: macos-14
+            name: macos-universal
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-14' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ matrix.name }}-cargo-release-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: ${{ matrix.name }}-cargo-release-
+
+      - name: Linux libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev libudev-dev
+
+      - name: Version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF#refs/tags/v}"; else V="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)-dev"; fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+
+      - name: Build and package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cargo build --locked --release --bin bevy-civ
+          D="bevy-civ-$VERSION-${{ matrix.name }}"
+          mkdir "$D" && cp target/release/bevy-civ "$D/" && cp -r assets "$D/" && cp LICENSE README.md "$D/"
+          tar czf "$D.tar.gz" "$D" && echo "PACKAGE=$D.tar.gz" >> "$GITHUB_ENV"
+
+      - name: Build and package (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          cargo build --locked --release --bin bevy-civ
+          D="bevy-civ-$VERSION-${{ matrix.name }}"
+          mkdir "$D" && cp target/release/bevy-civ.exe "$D/" && cp -r assets "$D/" && cp LICENSE README.md "$D/"
+          7z a "$D.zip" "$D" > /dev/null && echo "PACKAGE=$D.zip" >> "$GITHUB_ENV"
+
+      - name: Build and package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked --release --bin bevy-civ --target aarch64-apple-darwin
+          cargo build --locked --release --bin bevy-civ --target x86_64-apple-darwin
+          APP="Bevy Civ.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          lipo -create -output "$APP/Contents/MacOS/bevy-civ" \
+            target/aarch64-apple-darwin/release/bevy-civ target/x86_64-apple-darwin/release/bevy-civ
+          cp -r assets "$APP/Contents/MacOS/"
+          # The icon, from the web build's 180 px touch icon.
+          mkdir icon.iconset
+          for s in 16 32 128 256 512; do
+            sips -z $s $s web/apple-touch-icon.png --out icon.iconset/icon_${s}x${s}.png > /dev/null
+            sips -z $((s*2)) $((s*2)) web/apple-touch-icon.png --out icon.iconset/icon_${s}x${s}@2x.png > /dev/null
+          done
+          iconutil -c icns icon.iconset -o "$APP/Contents/Resources/bevy-civ.icns"
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Bevy Civ</string>
+            <key>CFBundleDisplayName</key><string>Bevy Civ</string>
+            <key>CFBundleIdentifier</key><string>com.seeingsites.bevy-civ</string>
+            <key>CFBundleExecutable</key><string>bevy-civ</string>
+            <key>CFBundleIconFile</key><string>bevy-civ</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$VERSION</string>
+            <key>CFBundleVersion</key><string>$VERSION</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>LSApplicationCategoryType</key><string>public.app-category.strategy-games</string>
+          </dict></plist>
+          PLIST
+          plutil -lint "$APP/Contents/Info.plist"
+          D="bevy-civ-$VERSION-${{ matrix.name }}"
+          mkdir dmg && cp -R "$APP" dmg/ && ln -s /Applications dmg/Applications
+          hdiutil create -volname "Bevy Civ" -srcfolder dmg -ov -format UDZO "$D.dmg"
+          echo "PACKAGE=$D.dmg" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: ${{ env.PACKAGE }}
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

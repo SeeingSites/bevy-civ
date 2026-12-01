@@ -416,11 +416,12 @@ mod platform {
     static IMPORT: Mutex<Option<String>> = Mutex::new(None);
 
     pub fn download(_name: &str, json: &str) -> Option<String> {
-        std::fs::write(SAVE_FILE, json).ok().map(|_| format!("written to {SAVE_FILE}"))
+        let path = bevy_civ::save::data_path(SAVE_FILE);
+        std::fs::write(&path, json).ok().map(|_| format!("written to {}", path.display()))
     }
 
     pub fn pick_file() {
-        if let Ok(text) = std::fs::read_to_string(SAVE_FILE) {
+        if let Some(text) = bevy_civ::save::read_data(SAVE_FILE) {
             *IMPORT.lock().unwrap() = Some(text);
         }
     }
@@ -431,7 +432,7 @@ mod platform {
 
     /// Desktop: online play goes through the browser; the turn is written beside the save.
     pub fn upload(game: &str, _token: &str, turn: u32, json: &str) {
-        let _ = std::fs::write(format!("online-{game}-turn-{turn}.json"), json);
+        let _ = std::fs::write(bevy_civ::save::data_path(&format!("online-{game}-turn-{turn}.json")), json);
     }
 }
 
