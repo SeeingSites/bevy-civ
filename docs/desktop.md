@@ -59,8 +59,10 @@ desktop and browser players can share a game.
   move, so do not share it.
 - `BEVY_CIV_SERVER` points the game at another server (e.g. a local `wrangler dev`).
 
-Resigning, handing a late player to the computer and deleting a game are on the web page only for
-now: open the game's invitation link in a browser to use them.
+- **Leave or end a game**: **Resign** hands your people to the computer; **Hand to the computer**
+  appears once the player to move has missed their deadline; **Delete** (the player who started
+  the game) ends it for everyone. Resign and Delete ask for a second press, as they cannot be
+  undone.
 
 ## Not yet on desktop
 

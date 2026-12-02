@@ -42,6 +42,44 @@ pub struct Row {
     pub your_move: bool,
     /// The server no longer has it (deleted, or not this invitation).
     pub gone: bool,
+    /// This player still plays their people (may resign).
+    pub playing: bool,
+    /// This player started the game (may delete it).
+    pub host: bool,
+    /// The player to move is past the deadline: anyone else may hand them to the computer.
+    pub can_skip: bool,
+}
+
+/// What a player may do to an online game from the start menu (as on the web page).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Act {
+    /// Leave the game: your people pass to the computer.
+    Resign,
+    /// Hand the player who missed the deadline to the computer.
+    Skip,
+    /// End the game for everyone (the host only).
+    Delete,
+}
+
+impl Act {
+    fn path(self) -> &'static str {
+        match self {
+            Act::Resign => "resign",
+            Act::Skip => "skip",
+            Act::Delete => "delete",
+        }
+    }
+
+    /// The button's label (and, once pressed, the one that confirms it).
+    pub fn label(self, confirming: bool) -> &'static str {
+        match (self, confirming) {
+            (Act::Resign, false) => "Resign",
+            (Act::Resign, true) => "Confirm resign",
+            (Act::Skip, _) => "Hand to the computer",
+            (Act::Delete, false) => "Delete",
+            (Act::Delete, true) => "Confirm delete",
+        }
+    }
 }
 
 /// The lobby: the games, what the server last said of each, and a message for the player.
@@ -56,10 +94,12 @@ pub struct Lobby {
     pub log: Vec<String>,
     /// The turn has gone (or the game was created): back to the start menu, as the web page does.
     back: bool,
+    /// An action waiting for its second press (resigning and deleting cannot be undone).
+    pub confirm: Option<(usize, Act)>,
     loaded: bool,
 }
 
-static LOBBY: Mutex<Lobby> = Mutex::new(Lobby { entries: Vec::new(), rows: Vec::new(), notice: None, dirty: false, log: Vec::new(), back: false, loaded: false });
+static LOBBY: Mutex<Lobby> = Mutex::new(Lobby { entries: Vec::new(), rows: Vec::new(), notice: None, dirty: false, log: Vec::new(), back: false, confirm: None, loaded: false });
 
 fn lobby() -> std::sync::MutexGuard<'static, Lobby> {
     let mut l = LOBBY.lock().unwrap_or_else(|e| e.into_inner());
@@ -84,9 +124,9 @@ fn say(text: impl Into<String>) {
 }
 
 /// A copy of the lobby for the menu.
-pub fn snapshot() -> (Vec<Entry>, Vec<Row>, Option<String>) {
+pub fn snapshot() -> (Vec<Entry>, Vec<Row>, Option<String>, Option<(usize, Act)>) {
     let l = lobby();
-    (l.entries.clone(), l.rows.clone(), l.notice.clone())
+    (l.entries.clone(), l.rows.clone(), l.notice.clone(), l.confirm)
 }
 
 /// Whether the menu should be drawn again (clears the flag).
@@ -203,9 +243,16 @@ pub fn refresh() {
                         entry.title = title.clone();
                     }
                     keep(&l);
-                    Row { text: format!("{title}, turn {} - {where_}", s["turn"]), your_move, gone: false }
+                    Row {
+                        text: format!("{title}, turn {} - {where_}", s["turn"]),
+                        your_move,
+                        gone: false,
+                        playing: s["your_status"] == "playing" && s["status"] == "active",
+                        host: s["host"].as_bool().unwrap_or(false),
+                        can_skip: s["can_skip"].as_bool().unwrap_or(false),
+                    }
                 }
-                Err(err) => Row { text: format!("{} - {}", e.title, err.message), your_move: false, gone: !err.retry },
+                Err(err) => Row { text: format!("{} - {}", e.title, err.message), gone: !err.retry, ..default() },
             };
             let mut l = lobby();
             if let Some(slot) = l.rows.get_mut(i) {
@@ -232,6 +279,46 @@ pub fn join_from_clipboard() {
         }
         None => say("Copy an invitation link (it contains \"?join=\") first, then press Join again."),
     }
+}
+
+/// Resigns, hands a late player to the computer, or deletes game `i`. Resigning and deleting
+/// cannot be undone, so they take a second press.
+pub fn act(i: usize, what: Act) {
+    let Some(entry) = lobby().entries.get(i).cloned() else { return };
+    if matches!(what, Act::Resign | Act::Delete) {
+        let mut l = lobby();
+        if l.confirm != Some((i, what)) {
+            l.confirm = Some((i, what));
+            l.notice = Some(match what {
+                Act::Resign => "Press Confirm resign to leave this game: your people pass to the computer, for good.".into(),
+                _ => "Press Confirm delete to end this game for every player, for good.".into(),
+            });
+            l.dirty = true;
+            return;
+        }
+    }
+    {
+        let mut l = lobby();
+        l.confirm = None;
+        l.notice = Some("Asking the server...".into());
+        l.dirty = true;
+    }
+    std::thread::spawn(move || {
+        let result = api(what.path(), json!({ "game": entry.game, "token": entry.token }));
+        let message = match (&result, what) {
+            (Ok(_), Act::Resign) => "You have left the game; the computer plays your people.".to_string(),
+            (Ok(_), Act::Skip) => "The late player's people pass to the computer; the game moves on.".to_string(),
+            (Ok(_), Act::Delete) => "The game is deleted.".to_string(),
+            (Err(e), _) => e.message.clone(),
+        };
+        if result.is_ok() && what == Act::Delete {
+            let mut l = lobby();
+            l.entries.retain(|e| !(e.game == entry.game && e.seat == entry.seat));
+            keep(&l);
+        }
+        say(message);
+        refresh();
+    });
 }
 
 pub fn forget(i: usize) {
