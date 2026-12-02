@@ -113,9 +113,46 @@ impl Plugin for SfxPlugin {
 #[derive(Resource)]
 struct Sounds(std::collections::HashMap<Sfx, Handle<AudioSource>>);
 
+/// What the music is about: the title theme on the menu; in a game, the player's age, in peace or
+/// at war. Each has a piece of its own (tools/audio/music.cjs writes them).
 #[cfg(feature = "audio")]
-#[derive(Resource)]
-struct MusicTrack(Handle<AudioSource>);
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Mood {
+    Title,
+    Peace(bevy_civ::tech::Era),
+    War(bevy_civ::tech::Era),
+}
+
+#[cfg(feature = "audio")]
+impl Mood {
+    fn file(self) -> String {
+        use bevy_civ::tech::Era;
+        let age = |era: Era| match era {
+            Era::Ancient => "ancient",
+            Era::Middle => "middle",
+            Era::Industrial => "industrial",
+            Era::Modern => "modern",
+        };
+        match self {
+            Mood::Title => "music/title.ogg".into(),
+            Mood::Peace(era) => format!("music/{}_peace.ogg", age(era)),
+            Mood::War(era) => format!("music/{}_war.ogg", age(era)),
+        }
+    }
+}
+
+/// The background music: the piece playing (and what it is about), and when the next may start.
+#[cfg(feature = "audio")]
+#[derive(Resource, Default)]
+struct Music {
+    playing: Option<(Entity, Mood)>,
+    /// Fading out (towards a change of mood), from this time.
+    fading_since: Option<f32>,
+    /// Silence between pieces, until this time.
+    rest_until: f32,
+    /// When the piece's sound first reached the speakers (its fade-in counts from there).
+    started_at: Option<f32>,
+}
 
 /// The background music player, while it plays.
 #[cfg(feature = "audio")]
@@ -125,35 +162,100 @@ struct MusicPlayer;
 #[cfg(feature = "audio")]
 fn load_sounds(mut commands: Commands, assets: Res<AssetServer>) {
     commands.insert_resource(Sounds(Sfx::ALL.into_iter().map(|sfx| (sfx, assets.load(sfx.file()))).collect()));
-    commands.insert_resource(MusicTrack(assets.load("sounds/music.wav")));
+    commands.insert_resource(Music::default());
 }
 
-/// Keeps the background music looping during a game while sound and music are on.
+/// How loud the music plays against the effects.
 #[cfg(feature = "audio")]
+const MUSIC_LEVEL: f32 = 0.35;
+#[cfg(feature = "audio")]
+const FADE_IN: f32 = 2.0;
+#[cfg(feature = "audio")]
+const FADE_OUT: f32 = 2.5;
+
+/// Plays the piece that fits: the title theme on the menu; in a game, the player's age, and its
+/// war piece while they are at war with another people. A change of mood fades the piece out and
+/// the new one in; between plays of a piece there is a rest, so it does not drone on.
+#[cfg(feature = "audio")]
+#[allow(clippy::too_many_arguments)]
 fn play_music(
+    time: Res<Time>,
     settings: Res<SoundSettings>,
-    track: Option<Res<MusicTrack>>,
     state: Res<State<crate::AppState>>,
-    players: Query<Entity, With<MusicPlayer>>,
+    (tech, diplomacy, civs): (Option<Res<bevy_civ::tech::TechState>>, Option<Res<bevy_civ::diplomacy::Diplomacy>>, Option<Res<bevy_civ::ai::Civilizations>>),
+    music: Option<ResMut<Music>>,
+    assets: Res<AssetServer>,
+    players: Query<(), With<MusicPlayer>>,
+    sinks: Query<&AudioSink, With<MusicPlayer>>,
     mut commands: Commands,
 ) {
-    let wanted = settings.enabled && settings.music && settings.volume > 0.0 && *state.get() == crate::AppState::Playing;
-    match (wanted, players.is_empty()) {
-        (true, true) => {
-            if let Some(track) = track {
-                commands.spawn((
-                    MusicPlayer,
-                    AudioPlayer(track.0.clone()),
-                    PlaybackSettings::LOOP.with_volume(bevy::audio::Volume::new(settings.volume * 0.35)),
-                ));
+    let Some(mut music) = music else { return };
+    let now = time.elapsed_secs();
+    let on = settings.enabled && settings.music && settings.volume > 0.0;
+    let wanted = match state.get() {
+        crate::AppState::Menu => Mood::Title,
+        _ => {
+            let era = tech.map(|t| t.era()).unwrap_or(bevy_civ::tech::Era::Ancient);
+            let at_war = match (&diplomacy, &civs) {
+                (Some(d), Some(c)) => c.players.iter().any(|p| p.id != crate::PLAYER && !p.eliminated && d.get_treaty(crate::PLAYER, p.id) == bevy_civ::diplomacy::Treaty::War),
+                _ => false,
+            };
+            if at_war { Mood::War(era) } else { Mood::Peace(era) }
+        }
+    };
+    let level = settings.volume * MUSIC_LEVEL;
+
+    if let Some((entity, mood)) = music.playing {
+        if !on {
+            commands.entity(entity).despawn_recursive();
+            *music = Music::default();
+            return;
+        }
+        // The piece ended (its player despawns itself): rest a while before the next.
+        if players.get(entity).is_err() {
+            music.playing = None;
+            music.fading_since = None;
+            music.rest_until = now + 12.0 + (now * 7.3).fract() * 18.0;
+            return;
+        }
+        if mood != wanted && music.fading_since.is_none() {
+            music.fading_since = Some(now);
+        }
+        let Ok(sink) = sinks.get(entity) else { return };
+        match music.fading_since {
+            Some(since) => {
+                let left = 1.0 - (now - since) / FADE_OUT;
+                if left <= 0.0 {
+                    commands.entity(entity).despawn_recursive();
+                    music.playing = None;
+                    music.fading_since = None;
+                    // A change of mood: the new piece after a breath.
+                    music.rest_until = now + 1.0;
+                } else {
+                    sink.set_volume(level * left);
+                }
+            }
+            None => {
+                // Fade in, then follow the volume setting.
+                let started = *music.started_at.get_or_insert(now);
+                let target = level * ((now - started) / FADE_IN).min(1.0);
+                if (sink.volume() - target).abs() > 0.001 {
+                    sink.set_volume(target);
+                }
             }
         }
-        (false, false) => {
-            for entity in &players {
-                commands.entity(entity).despawn_recursive();
-            }
-        }
-        _ => {}
+        return;
+    }
+    if on && now >= music.rest_until {
+        let entity = commands
+            .spawn((
+                MusicPlayer,
+                AudioPlayer::<AudioSource>(assets.load(wanted.file())),
+                PlaybackSettings::DESPAWN.with_volume(bevy::audio::Volume::new(0.0)),
+            ))
+            .id();
+        music.playing = Some((entity, wanted));
+        music.started_at = None;
     }
 }
 

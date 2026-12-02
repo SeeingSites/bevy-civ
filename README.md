@@ -821,6 +821,12 @@ Sound effects play when you select a unit or city, order troops, ships or aircra
 breaks out in sight, and on interface buttons. They are synthesised from code:
 `node tools/audio/generate.cjs` writes the small WAV files in `assets/sounds/` (no dependencies).
 
+**Music**: nine original pieces, composed and played by `node tools/audio/music.cjs` (no samples;
+needs ffmpeg to write `assets/music/*.ogg`). A title theme plays on the menu; in a game, a piece for
+your age (ancient, middle, industrial, modern), and its war piece while you are at war with another
+people. A change fades one piece into the next, and a piece rests a little before it plays again.
+The Music button turns it off and keeps the effects.
+
 Players switch sound off with **V** or the Sound button; the choice is saved in `sound.json` (or the
 browser's localStorage). To build without audio support at all (no ALSA needed on Linux), turn off
 the default `audio` feature: `cargo run --no-default-features --features full`.
