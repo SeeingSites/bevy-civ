@@ -22,4 +22,9 @@ fi
 # The page, its favicons and anything else in web/.
 cp web/* dist/
 cp -r assets dist/assets
+# Offline play (web/sw.js): stamp this build into the service worker, and list every file it keeps.
+BUILD="$(git rev-parse --short HEAD 2>/dev/null || echo dev)-$(date +%s)"
+sed -i.bak "s/__BUILD__/$BUILD/" dist/sw.js && rm dist/sw.js.bak
+(cd dist && find . -type f ! -name sw.js ! -name precache.json ! -name privacy.html | sed 's|^\./||' | sort \
+  | python3 -c 'import json,sys; print(json.dumps(["./"] + [l.strip() for l in sys.stdin if l.strip()]))') > dist/precache.json
 ls -lh dist

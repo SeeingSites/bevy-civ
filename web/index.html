@@ -8,6 +8,7 @@
   <link rel="icon" href="favicon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#14161a">
   <style>
     html, body { margin: 0; height: 100%; background: #14161a; color: #e8e6df; font: 16px system-ui, sans-serif; overflow: hidden; }
@@ -149,6 +150,10 @@
     };
     // The theme the game is dressed in (?theme=<id>); the game falls back to Earth.
     window.bevyCivThemeId = () => new URLSearchParams(location.search).get("theme");
+    // Offline play and installing as an app (web/sw.js): keep the game on the device.
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+      window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+    }
     window.bevyCivTakeImport = () => {
       const text = imported;
       imported = null;
