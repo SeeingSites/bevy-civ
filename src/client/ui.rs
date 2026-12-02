@@ -439,6 +439,8 @@ pub enum Command {
     OnlineJoin,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     OnlineRefresh,
+    #[cfg(not(target_arch = "wasm32"))]
+    OnlineAct(usize, crate::online_net::Act),
     StartGame,
     BackToPeoples,
 }
@@ -3320,6 +3322,8 @@ pub fn button_actions(
             Command::OnlineJoin => crate::online_net::join_from_clipboard(),
             #[cfg(not(target_arch = "wasm32"))]
             Command::OnlineRefresh => crate::online_net::refresh(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Command::OnlineAct(i, what) => crate::online_net::act(*i, *what),
             #[cfg(target_arch = "wasm32")]
             Command::OnlinePlay(_) | Command::OnlineForget(_) | Command::OnlineJoin | Command::OnlineRefresh => {}
             Command::StartGame => {
@@ -3458,7 +3462,7 @@ pub fn rebuild_menu(
                     // Desktop online games (the web page lists them beside the game instead).
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        let (entries, rows, notice) = crate::online_net::snapshot();
+                        let (entries, rows, notice, confirm) = crate::online_net::snapshot();
                         w.spawn(label(&art.font_title, "Online games", 20.0, INK_SOFT));
                         for (i, _) in entries.iter().enumerate() {
                             let row_info = rows.get(i).cloned().unwrap_or_default();
@@ -3469,6 +3473,13 @@ pub fn rebuild_menu(
                                 }
                                 if row_info.gone {
                                     button(r, art, "Forget", Command::OnlineForget(i), BRONZE, 14.0);
+                                }
+                                use crate::online_net::Act;
+                                for (allowed, what) in [(row_info.can_skip, Act::Skip), (row_info.playing, Act::Resign), (row_info.host, Act::Delete)] {
+                                    if allowed {
+                                        let confirming = confirm == Some((i, what));
+                                        button(r, art, what.label(confirming), Command::OnlineAct(i, what), if confirming { RED } else { BRONZE }, 13.0);
+                                    }
                                 }
                             });
                         }
