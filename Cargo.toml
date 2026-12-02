@@ -8,7 +8,7 @@ license = "MIT"
 default = ["full", "audio", "gamepad"]
 full = ["bevy", "hexx"]
 # Sound effects. Build with `--no-default-features --features full` for a silent game without audio deps.
-audio = ["full", "bevy/bevy_audio", "bevy/wav"]
+audio = ["full", "bevy/bevy_audio", "bevy/wav", "bevy/vorbis"]
 # Controllers (src/client/gamepad.rs). On Linux it needs libudev; the CI test builds leave it out.
 gamepad = ["full", "bevy/bevy_gilrs"]
 # The Civ III mode experiment's headless balance harness (`--balance-sim`, src/balance_sim.rs).
