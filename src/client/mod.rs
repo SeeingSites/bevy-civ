@@ -22,6 +22,8 @@ pub mod replay;
 pub mod techtree;
 pub mod sfx;
 pub mod tips;
+#[cfg(feature = "gamepad")]
+pub mod gamepad;
 pub mod ui;
 
 use crate::GameLogic;
@@ -168,6 +170,8 @@ impl Plugin for ClientPlugin {
         // Desktop online play: the server's answers redraw the menu and reach the game's log.
         #[cfg(not(target_arch = "wasm32"))]
         app.add_systems(Update, crate::online_net::poll).add_systems(OnEnter(crate::AppState::Menu), crate::online_net::on_menu);
+        #[cfg(feature = "gamepad")]
+        app.add_plugins(gamepad::GamepadPlugin);
         app.add_plugins((sfx::SfxPlugin, layout::LayoutPlugin))
             .init_resource::<map::Hovered>()
             .init_resource::<input::Pointer>()

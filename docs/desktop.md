@@ -64,4 +64,11 @@ now: open the game's invitation link in a browser to use them.
 
 ## Not yet on desktop
 
-- **Gamepads** are not supported (needed for Steam Deck verification and consoles).
+- **Signing** (see above).
+
+## Controllers
+
+Xbox, PlayStation and Steam Deck controllers work on the desktop and in the browser: the left stick
+moves a pointer and A clicks with it, so every screen works; the other buttons are the keyboard
+shortcuts (see Controls in the README, or Help, Basics & keys, in the game). Linux builds need udev
+(`libudev1`), present on desktop distributions.
