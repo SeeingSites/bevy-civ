@@ -16,6 +16,11 @@ self.addEventListener("install", (event) => {
   })());
 });
 
+// The page's "Update now": the new build takes over at once (the page then reloads).
+self.addEventListener("message", (event) => {
+  if (event.data === "update-now") self.skipWaiting();
+});
+
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     for (const key of await caches.keys()) if (key.startsWith("bevy-civ-") && key !== CACHE) await caches.delete(key);
