@@ -54,6 +54,10 @@
     #online .game button, #sent button { font: 700 14px Alegreya, sans-serif; background: #4f8a3a; color: #fff; border: 1px solid #1d1611; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
     #online .game .tools { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
     #online .game button.quiet { background: none; color: #cdbf9f; border-color: rgba(227, 179, 65, 0.4); }
+    #update { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 30; display: none; flex-wrap: wrap; gap: 8px 12px; width: max-content; align-items: center; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 10px 14px; border-radius: 10px; border: 1px solid #e3b341; background: #1d1611; color: #e8dcc0; font: 15px Alegreya, serif; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5); }
+    #update.open { display: flex; }
+    #update button { font: 700 14px Alegreya, sans-serif; background: #4f8a3a; color: #fff; border: 1px solid #1d1611; border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+    #update button.quiet { background: none; color: #cdbf9f; border-color: rgba(227, 179, 65, 0.4); }
     #sent { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(0, 0, 0, 0.7); z-index: 20; font-family: Alegreya, serif; }
     #sent.open { display: flex; }
     #sent .card { background: #1d1611; border: 1px solid #e3b341; border-radius: 12px; padding: 20px; max-width: min(520px, calc(100vw - 32px)); color: #e8dcc0; }
@@ -105,6 +109,7 @@
       <div class="small" style="margin-top:8px"><a href="privacy.html" target="_blank">Privacy</a> · Play is free, no account needed.</div>
     </div>
   </div>
+  <div id="update" role="status"><span>A new version of Bevy Civ is ready. Updating reloads the page; Continue then picks up your game from the start of this turn.</span><button id="updatenow" type="button">Update now</button><button id="updatelater" class="quiet" type="button">Later</button></div>
   <div id="sent" role="dialog" aria-modal="true"><div class="card"><h2 id="senttitle">Turn sent</h2><div id="sentbody"></div><button id="sentback" type="button">Back to my games</button></div></div>
   <script>
     // Browsers start Web Audio suspended until the player interacts with the page, and the game
@@ -151,8 +156,28 @@
     // The theme the game is dressed in (?theme=<id>); the game falls back to Earth.
     window.bevyCivThemeId = () => new URLSearchParams(location.search).get("theme");
     // Offline play and installing as an app (web/sw.js): keep the game on the device.
+    // A new build downloads in the background and waits for the old one's tabs to close; the bar
+    // offers to switch now (a game played under older rules could be refused online meanwhile).
     if ("serviceWorker" in navigator && window.isSecureContext) {
-      window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));
+      window.addEventListener("load", async () => {
+        let reg;
+        try { reg = await navigator.serviceWorker.register("sw.js"); } catch { return; }
+        const bar = document.getElementById("update");
+        const offer = () => { if (reg.waiting && navigator.serviceWorker.controller) bar.classList.add("open"); };
+        offer();
+        reg.addEventListener("updatefound", () => {
+          const worker = reg.installing;
+          worker?.addEventListener("statechange", () => { if (worker.state === "installed") offer(); });
+        });
+        document.getElementById("updatenow").onclick = () => reg.waiting?.postMessage("update-now");
+        document.getElementById("updatelater").onclick = () => bar.classList.remove("open");
+        let reloading = false;
+        navigator.serviceWorker.addEventListener("controllerchange", () => { if (!reloading) { reloading = true; location.reload(); } });
+        // Look for a new build now and then, and whenever the game comes back into view.
+        const check = () => reg.update().catch(() => {});
+        setInterval(check, 30 * 60 * 1000);
+        document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") check(); });
+      });
     }
     window.bevyCivTakeImport = () => {
       const text = imported;
