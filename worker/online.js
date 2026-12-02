@@ -78,6 +78,11 @@ export async function allow(env, key, limit, at = Date.now()) {
   return (row?.count ?? 1) <= limit;
 }
 
+// The rules a save was played under (src/savegame.rs RULES); saves from before it was recorded are 0.
+const rulesOf = (save) => (Number.isInteger(save?.rules) && save.rules >= 0 ? save.rules : 0);
+const NEEDS_UPDATE =
+  "This game has been played with a newer version of Bevy Civ. Update the game to keep playing it: on the web, close every tab of the game and open it again; on the desktop, download the latest release.";
+
 const tooMany = () => json({ error: "Too many requests; please wait a little and try again." }, 429);
 
 // ---- the save ------------------------------------------------------------------------------------
@@ -235,7 +240,7 @@ async function seatOf(env, body) {
   if (!game || !token) return null;
   return env.DB.prepare(
     `SELECT g.game, g.turn, g.next_seat, g.title, g.updated, g.version, g.upload_id, g.host_seat, g.seat_order,
-            g.status AS game_status, g.turn_hours, g.summary, g.save_size, s.seat, s.status AS seat_status
+            g.status AS game_status, g.turn_hours, g.summary, g.save_size, g.rules, s.seat, s.status AS seat_status
      FROM games g JOIN game_seats s ON s.game = g.game WHERE g.game = ? AND s.token = ?`,
   ).bind(game, token).first();
 }
@@ -310,9 +315,9 @@ export async function createGame(env, body, ip) {
   const save = saveStatements(env, game, read.bytes, uploadId);
   await env.DB.batch([
     env.DB.prepare(
-      `INSERT INTO games (game, created, updated, turn, next_seat, title, chunks, version, upload_id, host_seat, seat_order, status, turn_hours, summary, save_size)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'active', ?, ?, ?)`,
-    ).bind(game, t, t, body.turn, next, text(body.title, 80), save.chunks, uploadId, seats[0], JSON.stringify(seats), hours, summary ? JSON.stringify(summary) : null, read.size),
+      `INSERT INTO games (game, created, updated, turn, next_seat, title, chunks, version, upload_id, host_seat, seat_order, status, turn_hours, summary, save_size, rules)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+    ).bind(game, t, t, body.turn, next, text(body.title, 80), save.chunks, uploadId, seats[0], JSON.stringify(seats), hours, summary ? JSON.stringify(summary) : null, read.size, rulesOf(read.save)),
     ...seats.map((s) => env.DB.prepare("INSERT INTO game_seats (game, seat, token, status, name) VALUES (?, ?, ?, 'playing', ?)").bind(game, s, tokens[s], names[s] ?? null)),
     ...save.parts,
   ]);
@@ -329,6 +334,7 @@ function describe(row, seats) {
     next_seat: row.next_seat,
     seat: row.seat,
     title: row.title,
+    rules: row.rules ?? 0,
     updated: row.updated,
     status: row.game_status,
     your_status: row.seat_status,
@@ -394,6 +400,9 @@ export async function uploadTurn(env, body, ip) {
   if (body.turn !== turn) return json({ error: `Expected the save of turn ${turn}.` }, 400);
   const read = await readSave(body.save);
   if (read.error) return json({ error: read.error }, 400);
+  // A build with older rules than the game has been played under would play the turn differently.
+  const rules = rulesOf(read.save);
+  if (rules < (row.rules ?? 0)) return json({ error: NEEDS_UPDATE, code: "update" }, 426);
   let summary = null;
   if (read.save) {
     summary = summarize(read.save);
@@ -412,9 +421,9 @@ export async function uploadTurn(env, body, ip) {
   // rows are written only if this batch made that move.
   const [moved] = await env.DB.batch([
     env.DB.prepare(
-      `UPDATE games SET turn = ?, next_seat = ?, updated = ?, chunks = ?, version = version + 1, upload_id = ?, summary = ?, save_size = ?
+      `UPDATE games SET turn = ?, next_seat = ?, updated = ?, chunks = ?, version = version + 1, upload_id = ?, summary = ?, save_size = ?, rules = MAX(rules, ?)
        WHERE game = ? AND version = ? AND next_seat = ? AND status = 'active'`,
-    ).bind(turn, next, now(), save.chunks, guard, summary ? JSON.stringify(summary) : null, read.size, row.game, row.version, row.seat),
+    ).bind(turn, next, now(), save.chunks, guard, summary ? JSON.stringify(summary) : null, read.size, rules, row.game, row.version, row.seat),
     ...save.parts,
   ]);
   if (moved.meta.changes !== 1) return json({ error: "Another copy of this move reached the server first. Open the game again from Online games.", code: "stale" }, 409);

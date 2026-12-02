@@ -30,6 +30,17 @@ use crate::{Automated, Cycle, Dirty, Exploring, GameLog, GameState, GoTo, Golden
 
 /// Bumped whenever the format changes in a way older files cannot be read.
 pub const VERSION: u32 = 1;
+
+/// The rules a save was played under. **Bump it whenever two builds would play the same turn
+/// differently** (a rule, a unit's numbers, the computer's choices) **or a save field is removed**:
+/// a build refuses a game played under newer rules, and the server refuses a turn sent by a build
+/// older than the game has seen, so players on the website and on older desktop builds cannot mix
+/// two sets of rules in one game. New save fields need no bump: a build refuses a save holding
+/// fields it does not know (see [`SaveGame::parse`]).
+pub const RULES: u32 = 1;
+
+/// Why a game from a newer build cannot be played here.
+pub const NEEDS_UPDATE: &str = "This game was last played with a newer version of Bevy Civ. Update the game to keep playing it: on the web, close every tab of the game and open it again; on the desktop, download the latest release.";
 const AUTOSAVE: &str = "autosave.json";
 /// An online game's own copy (never offered by Continue: its turn could be out of date).
 const AUTOSAVE_ONLINE: &str = "autosave-online.json";
@@ -61,6 +72,9 @@ pub struct SavedCity {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct SaveGame {
     pub version: u32,
+    /// The rules it was played under (see [`RULES`]); 0 in saves from before they were recorded.
+    #[serde(default)]
+    pub rules: u32,
     pub state: GameState,
     pub tech: TechState,
     pub civs: Civilizations,
@@ -135,6 +149,18 @@ impl SaveGame {
         if game.version != VERSION {
             return Err(format!("That save comes from another version of the game (format {}, this game reads {VERSION}).", game.version));
         }
+        if game.rules > RULES {
+            return Err(NEEDS_UPDATE.to_string());
+        }
+        // A save from a newer build can hold things this one has never heard of, which it would
+        // quietly drop. (Only under the same rules: older saves may hold fields since retired.)
+        if game.rules == RULES {
+            if let (Ok(written), Ok(read)) = (serde_json::from_str::<serde_json::Value>(json), serde_json::to_value(&game)) {
+                if let Some(field) = unknown_field(&written, &read) {
+                    return Err(format!("{NEEDS_UPDATE} (It holds \"{field}\", which this version does not know.)"));
+                }
+            }
+        }
         Ok(game)
     }
 
@@ -144,6 +170,20 @@ impl SaveGame {
             Some(meta) if !meta.fresh => Err(crate::online::NOT_FRESH.to_string()),
             _ => Ok(()),
         }
+    }
+}
+
+/// The first field in `written` (a save as stored) that `read` (the same save as this build
+/// understood it) does not have: a sign the save comes from a newer build.
+fn unknown_field(written: &serde_json::Value, read: &serde_json::Value) -> Option<String> {
+    use serde_json::Value;
+    match (written, read) {
+        (Value::Object(w), Value::Object(r)) => w.iter().find_map(|(key, value)| match r.get(key) {
+            None => Some(key.clone()),
+            Some(known) => unknown_field(value, known).map(|inner| format!("{key}.{inner}")),
+        }),
+        (Value::Array(w), Value::Array(r)) => w.iter().zip(r).find_map(|(a, b)| unknown_field(a, b)),
+        _ => None,
     }
 }
 
@@ -204,6 +244,7 @@ pub fn write_save(
     let Some(download) = download else { return };
     let game = SaveGame {
         version: VERSION,
+        rules: RULES,
         state: state.clone(),
         tech: tech.clone(),
         civs: civs.clone(),
@@ -557,6 +598,7 @@ mod tests {
         let unit = Unit { unit_type: UnitType::Legion, movement_left: 1, owner: PLAYER, position: Hex::new(2, 2), build_turns_left: None, current_build: None, fortified: true, road_credit: 0, hp: 2, level: 1, troops: Vec::new(), fatigue: 0, carrier: None };
         SaveGame {
             version: VERSION,
+        rules: RULES,
             state: GameState { turn: 42, ..Default::default() },
             tech: TechState::default(),
             civs: Civilizations::default(),
@@ -624,6 +666,24 @@ mod tests {
         assert_eq!((game.log.clone(), game.seats.len(), game.seats[0].id), (vec!["hello".to_string()], 1, 2));
         assert_eq!(game.civs.players.iter().map(|c| (c.id, c.gold)).collect::<Vec<_>>(), vec![(0, 0), (2, 55)]);
         assert_eq!(game.culture.of_people(0), 77);
+    }
+
+    #[test]
+    fn a_game_from_a_newer_build_is_refused() {
+        let json = serde_json::to_string(&sample()).unwrap();
+        assert!(SaveGame::parse(&json).is_ok(), "this build's own save");
+        // Played under newer rules.
+        let mut newer = sample();
+        newer.rules = RULES + 1;
+        assert_eq!(SaveGame::parse(&serde_json::to_string(&newer).unwrap()).err().as_deref(), Some(NEEDS_UPDATE));
+        // A field this build does not know, deep inside: refused under the same rules...
+        let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        value["state"]["brand_new_rule"] = serde_json::json!(3);
+        let err = SaveGame::parse(&value.to_string()).err().unwrap();
+        assert!(err.starts_with(NEEDS_UPDATE) && err.contains("state.brand_new_rule"), "{err}");
+        // ...but an older save may hold fields since retired.
+        value["rules"] = serde_json::json!(0);
+        assert!(SaveGame::parse(&value.to_string()).is_ok());
     }
 
     #[test]
