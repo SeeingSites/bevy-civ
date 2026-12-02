@@ -8,6 +8,12 @@
  * key, mode and tempo, with instruments of its age; its melody grows from a short motif that comes
  * back varied (sections A A' B A''), over a chord progression, with accompaniment, bass and drums,
  * in stereo with a small hall's reverb. The same seed always writes the same music.
+ *
+ * The style: driving, rhythmic adventure-serial scoring. Low drums and a pulsing bass lock into
+ * ostinatos (often grouped 3-3-2) before a breathy low flute, horn or brass takes a sparse tune with
+ * grace notes and slides into its notes; the wars march with timpani, snare and brass stabs over
+ * exotic minor modes. Only the manner is borrowed from that kind of score: every melody here grows
+ * from this script's own seeded motifs.
  */
 "use strict";
 const fs = require("fs");
@@ -73,6 +79,43 @@ function flute(f, dur, seed = 1) {
     noise = 0.9 * noise + 0.1 * (rand() * 2 - 1);
     out[i] = (Math.sin(ph) + 0.18 * Math.sin(2 * ph) + 0.05 * Math.sin(3 * ph) + 0.12 * noise) * env(i, n, 0.08, 0.12);
   }
+  return out;
+}
+
+/** Bass flute: low, breathy, with a puff of air at the start and a slide up into the note. */
+function bassFlute(f, dur, seed = 1) {
+  const rand = rng(seed), n = Math.floor(dur * RATE), out = new Float32Array(n);
+  let ph = 0, noise = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / RATE;
+    const slide = 1 - 0.05 * Math.exp(-t / 0.05);
+    const vib = 1 + 0.008 * Math.sin(2 * Math.PI * 4.6 * t) * Math.min(1, Math.max(0, (t - 0.35) / 0.5));
+    ph += 2 * Math.PI * f * slide * vib / RATE;
+    noise = 0.85 * noise + 0.15 * (rand() * 2 - 1);
+    const chiff = 0.6 * Math.exp(-t / 0.03) * (rand() * 2 - 1);
+    out[i] = (Math.sin(ph) + 0.3 * Math.sin(2 * ph) + 0.08 * Math.sin(3 * ph) + 0.28 * noise + chiff) * env(i, n, 0.06, 0.18);
+  }
+  return out;
+}
+
+/** A pulsing bass note for ostinatos: a filtered saw with a quick decay. */
+function pulseBass(f, dur, bite = 1) {
+  const n = Math.floor(dur * RATE), out = new Float32Array(n);
+  let ph = 0, lp = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / RATE, cutoff = 220 + 1400 * bite * Math.exp(-t * 18);
+    ph = (ph + f / RATE) % 1;
+    lp += (1 - Math.exp(-2 * Math.PI * cutoff / RATE)) * ((2 * ph - 1) - lp);
+    out[i] = (lp + 0.5 * Math.sin(2 * Math.PI * f * t)) * Math.exp(-t * 6) * env(i, n, 0.004, 0.04);
+  }
+  return out;
+}
+
+/** A short brass stab (a chord's worth is three of these at once). */
+function stab(f, dur = 0.35) {
+  const n = Math.floor(dur * RATE), out = new Float32Array(n);
+  const v = saws(f, dur, { voices: 3, detune: 0.006, cutoff: 3200, attack: 0.01, release: 0.08 });
+  for (let i = 0; i < n; i++) out[i] = v[i] * Math.exp(-(i / RATE) * 5);
   return out;
 }
 
@@ -160,12 +203,13 @@ function drum(kind, seed = 1) {
     return out;
   }
   // Noise drums: snare, shaker / hat, tambourine.
-  const len = { snare: 0.25, hat: 0.06, shaker: 0.12, tambourine: 0.2 }[kind], n = Math.floor(len * RATE), out = new Float32Array(n);
+  const len = { snare: 0.25, hat: 0.06, shaker: 0.12, tambourine: 0.2, clap: 0.22 }[kind], n = Math.floor(len * RATE), out = new Float32Array(n);
   let prev = 0;
   for (let i = 0; i < n; i++) {
     const t = i / RATE, w = rand() * 2 - 1, hp = w - prev;
     prev = w;
     if (kind === "snare") out[i] = (0.7 * w + 0.5 * Math.sin(2 * Math.PI * 190 * t)) * Math.exp(-t * 18);
+    else if (kind === "clap") out[i] = hp * (Math.exp(-t * 25) + 0.6 * Math.exp(-Math.max(0, t - 0.012) * 25) * (t > 0.012) + 0.4 * Math.exp(-Math.max(0, t - 0.024) * 22) * (t > 0.024));
     else if (kind === "tambourine") out[i] = hp * Math.exp(-t * 14) * (1 + 0.5 * Math.sin(2 * Math.PI * 4000 * t));
     else out[i] = hp * Math.exp(-t * (kind === "hat" ? 60 : 30)) * Math.min(1, t / 0.01);
   }
@@ -210,6 +254,7 @@ const MODES = {
   mixolydian: [0, 2, 4, 5, 7, 9, 10],
   aeolian: [0, 2, 3, 5, 7, 8, 10],
   harmonic: [0, 2, 3, 5, 7, 8, 11],
+  phrygianDominant: [0, 1, 4, 5, 7, 8, 10],
 };
 
 /** The note `degree` steps up the scale from the root (degrees past 7 go up an octave). */
@@ -220,9 +265,10 @@ function note(root, mode, degree) {
 
 /** A two-bar motif: a list of [beat, length in beats, scale degree]. */
 function motif(rand, busy) {
+  // Long held notes after quick pickups, in the manner of a lone flute or horn; busier for war.
   const rhythms = busy
-    ? [[1, 0.5, 0.5, 1, 1, 0.5, 0.5, 1, 2], [0.5, 0.5, 1, 0.5, 0.5, 1, 1, 1, 2], [1.5, 0.5, 1, 1, 0.5, 0.5, 1, 2]]
-    : [[2, 1, 1, 3, 1], [1, 1, 2, 2, 2], [1.5, 0.5, 2, 1, 1, 2], [3, 1, 2, 2]];
+    ? [[1, 0.5, 0.5, 1, 1, 0.5, 0.5, 1, 2], [0.75, 0.75, 0.5, 2, 0.5, 0.5, 3], [1.5, 0.5, 1, 1, 0.5, 0.5, 1, 2]]
+    : [[0.5, 0.5, 3, 1, 3], [1.5, 0.5, 4, 2], [0.75, 0.25, 3, 0.5, 0.5, 3], [3, 1, 2, 2]];
   const rhythm = rhythms[Math.floor(rand() * rhythms.length)];
   let deg = [0, 2, 4][Math.floor(rand() * 3)], beat = 0;
   const notes = [];
@@ -299,11 +345,26 @@ function compose(spec) {
           const v = spec.lead(hz(m), l * beat * 1.05, Math.floor(rand() * 1e6));
           dry.add(t0 + b * beat, v, spec.leadGain * 0.7, spec.leadPan || 0);
           wet.add(t0 + b * beat, v, spec.leadGain * 0.5, spec.leadPan || 0);
+          // A grace note from the step above into a long note.
+          if (spec.grace && l >= 2 && b > 0 && rand() < spec.grace) {
+            const g = spec.lead(hz(note(root, mode, d + 1) + spec.melodyOctave), beat * 0.2, Math.floor(rand() * 1e6));
+            dry.add(t0 + b * beat - beat * 0.16, g, spec.leadGain * 0.45, spec.leadPan || 0);
+          }
         }
       }
     }
   }
-  // Intro: the pad alone (and a bell or two) before the tune.
+  // Intro: drums, bass and ostinato alone set the groove on the home chord (and any bells).
+  for (let b = 0; b < intro && spec.introGroove; b++) {
+    const t0 = b * bar, chord = [0, 2, 4].map((d) => note(root, mode, spec.progA[0] + d));
+    if (spec.accomp) spec.accomp({ dry, wet, t0, beat, bar, chord, rand, lastBar: false });
+    if (spec.bass) {
+      const r = note(root, mode, spec.progA[0]) - 24 + (note(root, mode, spec.progA[0]) - 24 < 33 ? 12 : 0);
+      for (const at of spec.bass.beats) dry.add(t0 + at * beat, bass(hz(r), beat * spec.bass.len), spec.bass.gain, 0);
+    }
+    if (spec.drums) spec.drums({ dry, wet, t0, beat, bar, bar_index: -1, section: "intro", rand });
+    if (spec.drone) dry.add(t0, saws(hz(root - 24), bar + 0.3, { voices: 2, cutoff: 300, attack: 0.5, release: 0.6 }), spec.drone, 0);
+  }
   if (spec.intro) spec.intro({ dry, wet, bar });
 
   // The hall: wet parts and a little of the dry, through a stereo reverb.
@@ -360,98 +421,113 @@ const strum = (inst, beats, gain) => ({ dry, wet, t0, beat, chord, rand }) => {
   });
 };
 
+/** A sixteen-step groove: `parts` maps a drum to its pattern ("X" accent, "x" hit, "." rest). */
+const groove = (parts, gains, pans = {}) => ({ dry, t0, beat, bar_index }) => {
+  for (const [kind, pattern] of Object.entries(parts)) {
+    [...pattern].forEach((c, i) => {
+      if (c === ".") return;
+      dry.add(t0 + i * beat / 4, drum(kind, 1000 + bar_index * 16 + i), gains[kind] * (c === "X" ? 1 : 0.55), pans[kind] || 0);
+    });
+  }
+};
+/** Fills: a groove, with a roll of `fill` on the last bar of every `every`. */
+const withFill = (base, fill, every, gain) => (ctx) => {
+  base(ctx);
+  if (ctx.bar_index % every === every - 1) for (let i = 0; i < 8; i++) ctx.dry.add(ctx.t0 + (2 + i / 4) * ctx.beat, drum(fill, 2000 + i), gain * (0.5 + i / 14), 0);
+};
+/** An ostinato: the chord's root (or fifth, where the pattern says "5") on sixteenth steps. */
+const ostinato = (inst, pattern, gain, octave = -1) => ({ dry, wet, t0, beat, chord }) => {
+  [...pattern].forEach((c, i) => {
+    if (c === ".") return;
+    const m = (c === "5" ? chord[2] : chord[0]) + 12 * octave;
+    const v = inst(hz(m), beat * 0.6, c === "X" ? 1.2 : 0.8);
+    dry.add(t0 + i * beat / 4, v, gain * (c === "X" ? 1 : 0.7), 0);
+    wet.add(t0 + i * beat / 4, v, gain * 0.15, 0);
+  });
+};
+/** Brass stabs on the chord, at the given beats. */
+const stabs = (beats, gain) => ({ dry, wet, t0, beat, chord }) => {
+  for (const b of beats) chord.forEach((m, k) => {
+    const v = stab(hz(m), 0.4);
+    dry.add(t0 + b * beat, v, gain / 3, (k - 1) * 0.4);
+    wet.add(t0 + b * beat, v, gain / 6, (k - 1) * 0.4);
+  });
+};
+const both = (...parts) => (ctx) => parts.forEach((p) => p(ctx));
+
+// 3-3-2: the driving grouping under most of these pieces.
+const TRES = "X..x..x.X..x..x.";
+
 const PIECES = {
   title: {
-    seed: 11, root: 62, mode: "lydian", bpm: 76, progA: [0, 4, 5, 3, 0, 4, 1, 4], progB: [5, 3, 0, 4, 5, 3, 1, 4],
-    pad: strings, padGain: 0.32, lead: flute, leadGain: 0.42, melodyOctave: 12, melodyInA: true,
-    accomp: arpeggio((f, d, s) => pluck(f, d, 0.6, s), [0, 1, 2, 4, 2, 1, 0, 1], 0.2),
-    bass: { beats: [0, 2], len: 1.8, gain: 0.3 }, room: 1.2,
-    drums: ({ dry, t0, beat, section }) => { if (section === "B" || section === "A3") dry.add(t0, drum("timpani"), 0.35); },
-    // The opening: the home chord swells under two bells before the tune.
-    intro: ({ wet, bar }) => {
-      [62, 66, 69, 74].forEach((m, k) => wet.add(0, strings(hz(m), 2 * bar + 0.4, k % 3), 0.9 / 4, ((k % 3) - 1) * 0.5));
-      wet.add(0.3, bell(hz(86), 3), 0.3, -0.4);
-      wet.add(bar, bell(hz(81), 3), 0.26, 0.4);
-    },
+    seed: 12, root: 50, mode: "dorian", bpm: 92, progA: [0, 0, 5, 6, 0, 0, 3, 4], progB: [5, 6, 0, 0, 5, 3, 6, 4],
+    pad: strings, padGain: 0.2, drone: 0.1, lead: bassFlute, leadGain: 0.5, melodyOctave: 12, grace: 0.6,
+    accomp: ostinato((f, d, b) => pulseBass(f, d, b), "X.x.x.x.X.x.x.x.", 0.3),
+    drums: withFill(groove({ taiko: "X.....x.X.....x.", frame: "..x..x....x..x..", shaker: "x.x.x.x.x.x.x.x." }, { taiko: 0.42, frame: 0.2, shaker: 0.06 }, { frame: -0.3, shaker: 0.5 }), "frame", 8, 0.25),
+    introGroove: true, room: 1.2,
+    intro: ({ wet, bar }) => { wet.add(0.2, bell(hz(74), 3), 0.22, -0.4); wet.add(bar, bell(hz(81), 3), 0.18, 0.4); },
   },
   ancient_peace: {
-    seed: 21, root: 57, mode: "dorian", bpm: 80, progA: [0, 0, 6, 6, 3, 3, 0, 0], progB: [3, 2, 0, 6, 3, 4, 0, 0],
-    pad: warmPad, padGain: 0.18, drone: 0.12, lead: flute, leadGain: 0.45, melodyOctave: 12,
-    accomp: arpeggio((f, d, s) => pluck(f, d, 0.7, s), [0, 2, 4, 2, 1, 2, 4, 5], 0.22),
-    drums: ({ dry, t0, beat, rand }) => { dry.add(t0, drum("frame", 3), 0.3, -0.2); dry.add(t0 + 2.5 * beat, drum("frame", 5), 0.18, 0.2); if (rand() < 0.5) dry.add(t0 + 3 * beat, drum("shaker", 7), 0.08, 0.5); },
-    room: 1.1,
+    seed: 22, root: 52, mode: "phrygian", bpm: 84, progA: [0, 0, 6, 6, 1, 1, 0, 0], progB: [3, 2, 1, 0, 6, 6, 1, 0],
+    pad: warmPad, padGain: 0.14, drone: 0.13, lead: bassFlute, leadGain: 0.5, melodyOctave: 12, grace: 0.5,
+    accomp: arpeggio((f, d, s) => pluck(f, d, 0.7, s), [0, 2, 4, 2, 1, 2, 4, 2], 0.18),
+    drums: groove({ frame: TRES, shaker: "..x...x...x...x." }, { frame: 0.26, shaker: 0.06 }, { shaker: 0.5 }),
+    introGroove: true, room: 1.2,
   },
   ancient_war: {
-    seed: 31, root: 50, mode: "phrygian", bpm: 96, progA: [0, 0, 1, 0, 0, 0, 6, 1], progB: [5, 6, 0, 1, 5, 3, 1, 0], busy: true,
-    pad: (f, d, k) => saws(f / 2, d, { voices: 3, cutoff: 600, attack: 0.4, release: 0.6 }), padGain: 0.25, drone: 0.15,
-    lead: horn, leadGain: 0.38, melodyOctave: 0,
-    drums: ({ dry, t0, beat, bar_index, rand }) => {
-      dry.add(t0, drum("taiko", 1), 0.6, 0); dry.add(t0 + 1.5 * beat, drum("taiko", 2), 0.35, -0.3); dry.add(t0 + 2 * beat, drum("taiko", 3), 0.5, 0.3);
-      for (let i = 0; i < 8; i++) dry.add(t0 + i * 0.5 * beat, drum("frame", 10 + i), i % 2 ? 0.12 : 0.2, 0.4);
-      if (bar_index % 4 === 3) for (let i = 0; i < 4; i++) dry.add(t0 + (3 + i / 4) * beat, drum("taiko", 20 + i), 0.3, 0);
-    },
-    drumsStopAtEnd: true, room: 1.0,
+    seed: 32, root: 50, mode: "phrygianDominant", bpm: 104, progA: [0, 0, 1, 0, 0, 0, 6, 1], progB: [5, 6, 0, 1, 5, 3, 1, 0], busy: true,
+    pad: (f, d, k) => saws(f / 2, d, { voices: 3, cutoff: 600, attack: 0.4, release: 0.6 }), padGain: 0.18, drone: 0.14,
+    lead: horn, leadGain: 0.36, melodyOctave: 0, grace: 0.4,
+    accomp: ostinato((f, d, b) => pulseBass(f, d, b), "X.xxX.x.X.xxX.x.", 0.28),
+    drums: withFill(groove({ taiko: "X..x..X...X..x..", frame: "x.x.x.x.x.x.x.x.", clap: "....X.......X..." }, { taiko: 0.55, frame: 0.14, clap: 0.18 }, { frame: 0.4 }), "taiko", 4, 0.3),
+    introGroove: true, drumsStopAtEnd: true, room: 1.0,
   },
   middle_peace: {
-    seed: 41, root: 55, mode: "mixolydian", bpm: 92, progA: [0, 3, 6, 0, 0, 3, 4, 0], progB: [3, 3, 0, 0, 6, 3, 4, 4],
-    pad: strings, padGain: 0.12, lead: flute, leadGain: 0.42, melodyOctave: 12,
-    accomp: strum((f, d, s) => pluck(f, d, 0.45, s), [0, 1.5, 2, 3], 0.32),
-    bass: { beats: [0, 2], len: 1.5, gain: 0.3 },
-    drums: ({ dry, t0, beat }) => { dry.add(t0, drum("frame", 4), 0.22, 0); dry.add(t0 + 2 * beat, drum("frame", 6), 0.16, 0); dry.add(t0 + 1 * beat, drum("tambourine", 8), 0.06, 0.5); dry.add(t0 + 3 * beat, drum("tambourine", 9), 0.06, 0.5); },
-    room: 1.0,
+    seed: 42, root: 55, mode: "dorian", bpm: 88, progA: [0, 3, 0, 6, 0, 3, 4, 0], progB: [3, 3, 0, 0, 6, 6, 4, 4],
+    pad: strings, padGain: 0.1, lead: bassFlute, leadGain: 0.46, melodyOctave: 12, grace: 0.5,
+    accomp: arpeggio((f, d, s) => pluck(f, d, 0.45, s), [0, null, null, 1, null, null, 2, null], 0.3, 0, 0.5),
+    bass: { beats: [0, 1.5, 3], len: 1.2, gain: 0.28 },
+    drums: groove({ frame: TRES, tambourine: "....x.......x..." }, { frame: 0.22, tambourine: 0.07 }, { tambourine: 0.5 }),
+    introGroove: true, room: 1.0,
   },
   middle_war: {
-    seed: 51, root: 52, mode: "aeolian", bpm: 108, progA: [0, 0, 5, 6, 0, 0, 3, 4], progB: [5, 6, 0, 0, 3, 4, 4, 4], busy: true,
-    pad: (f, d, k) => saws(f, d, { voices: 3, cutoff: 1100, attack: 0.3, release: 0.5 }), padGain: 0.2,
-    lead: brass, leadGain: 0.34, melodyOctave: 0,
-    accomp: arpeggio((f, d, s) => pluck(f, d, 0.5, s), [0, 0, 2, 0, 1, 0, 2, 0], 0.2, -1),
-    bass: { beats: [0, 1, 2, 3], len: 0.9, gain: 0.28 },
-    drums: ({ dry, t0, beat, bar_index }) => {
-      dry.add(t0, drum("taiko", 4), 0.4); dry.add(t0 + 2 * beat, drum("taiko", 5), 0.3);
-      for (let i = 0; i < 8; i++) dry.add(t0 + i * 0.5 * beat, drum("snare", 30 + i), i === 2 || i === 6 ? 0.22 : 0.1, 0.2);
-      if (bar_index % 8 === 7) for (let i = 0; i < 8; i++) dry.add(t0 + (2 + i / 4) * beat, drum("snare", 60 + i), 0.12 + i * 0.02, 0.2);
-    },
-    drumsStopAtEnd: true, room: 0.9,
+    seed: 52, root: 48, mode: "phrygianDominant", bpm: 112, progA: [0, 0, 1, 0, 0, 5, 1, 0], progB: [5, 6, 0, 0, 3, 1, 1, 0], busy: true,
+    pad: (f, d, k) => saws(f, d, { voices: 3, cutoff: 1100, attack: 0.3, release: 0.5 }), padGain: 0.14,
+    lead: brass, leadGain: 0.32, melodyOctave: 0, grace: 0.3,
+    accomp: both(ostinato((f, d, b) => pulseBass(f, d, b), "X.x.X.x.X.x.X.x5", 0.26), stabs([1.5, 3.5], 0.2)),
+    drums: withFill(groove({ taiko: "X.......X.......", snare: "x.xxx.xxx.xxx.xx" }, { taiko: 0.42, snare: 0.12 }, { snare: 0.2 }), "snare", 8, 0.2),
+    introGroove: true, drumsStopAtEnd: true, room: 0.9,
   },
   industrial_peace: {
-    seed: 61, root: 53, mode: "ionian", bpm: 84, progA: [0, 5, 3, 4, 0, 5, 1, 4], progB: [3, 4, 2, 5, 3, 4, 0, 4],
-    pad: strings, padGain: 0.2, lead: clarinet, leadGain: 0.3, melodyOctave: 12,
-    accomp: arpeggio((f) => piano(f, 2.2), [0, 1, 2, 3, 2, 1, 0, 1], 0.24),
-    bass: { beats: [0, 2], len: 1.8, gain: 0.32 }, room: 1.0,
+    seed: 62, root: 46, mode: "dorian", bpm: 86, progA: [0, 0, 3, 3, 5, 6, 4, 4], progB: [3, 4, 0, 0, 5, 6, 4, 4],
+    pad: strings, padGain: 0.2, lead: clarinet, leadGain: 0.28, melodyOctave: 12, grace: 0.4,
+    accomp: arpeggio((f) => piano(f, 2.2), [0, null, null, 1, null, null, 2, null], 0.26, 1),
+    bass: { beats: [0, 1.5, 3], len: 1.2, gain: 0.3 },
+    drums: groove({ timpani: "X...............", shaker: "x..x..x.x..x..x." }, { timpani: 0.25, shaker: 0.05 }, { shaker: 0.4 }),
+    introGroove: true, room: 1.0,
   },
   industrial_war: {
-    seed: 71, root: 48, mode: "harmonic", bpm: 112, progA: [0, 0, 5, 4, 0, 0, 3, 4], progB: [5, 3, 4, 0, 5, 3, 4, 4], busy: true,
-    pad: (f, d, k) => saws(f, d, { voices: 3, cutoff: 1500, attack: 0.15, release: 0.3 }), padGain: 0.2,
-    lead: brass, leadGain: 0.36, melodyOctave: 0,
-    accomp: arpeggio((f, d) => saws(f, d * 0.4, { voices: 2, cutoff: 1200, attack: 0.01, release: 0.05 }), [0, 0, 0, 0, 0, 0, 0, 0], 0.18, -1),
-    bass: { beats: [0, 1.5, 2, 3.5], len: 0.8, gain: 0.3 },
-    drums: ({ dry, t0, beat, bar_index }) => {
-      dry.add(t0, drum("timpani"), 0.45); if (bar_index % 2) dry.add(t0 + 2 * beat, drum("timpani"), 0.35);
-      for (let i = 0; i < 4; i++) dry.add(t0 + i * beat, drum("snare", 80 + i), i % 2 ? 0.2 : 0.1, 0.25);
-      dry.add(t0 + 3.5 * beat, drum("snare", 90), 0.12, 0.25);
-    },
-    drumsStopAtEnd: true, room: 0.9,
+    seed: 72, root: 48, mode: "harmonic", bpm: 120, progA: [0, 0, 5, 4, 0, 0, 3, 4], progB: [5, 3, 4, 0, 5, 3, 4, 4], busy: true,
+    pad: (f, d, k) => saws(f, d, { voices: 3, cutoff: 1500, attack: 0.15, release: 0.3 }), padGain: 0.16,
+    lead: brass, leadGain: 0.34, melodyOctave: 0, grace: 0.3,
+    accomp: both(ostinato((f, d) => saws(f, d * 0.5, { voices: 2, cutoff: 1200, attack: 0.005, release: 0.05 }), "XxxxXxxxXxxxXxx5", 0.16, -1), stabs([0, 2.5], 0.22)),
+    bass: { beats: [0, 1.5, 2, 3.5], len: 0.8, gain: 0.26 },
+    drums: withFill(groove({ timpani: "X.......X...x...", snare: "x.xxx.x.x.xxx.x." }, { timpani: 0.45, snare: 0.13 }, { snare: 0.25 }), "snare", 8, 0.2),
+    introGroove: true, drumsStopAtEnd: true, room: 0.9,
   },
   modern_peace: {
-    seed: 81, root: 52, mode: "lydian", bpm: 90, progA: [0, 3, 5, 4, 0, 3, 1, 4], progB: [5, 3, 0, 4, 5, 3, 1, 1],
-    pad: synthPad, padGain: 0.22, lead: (f, d) => epiano(f, d + 0.6), leadGain: 0.36, melodyOctave: 12,
-    accomp: arpeggio((f) => epiano(f, 1.6), [0, null, 2, 1, null, 2, 0, null], 0.2),
-    bass: { beats: [0, 2.5], len: 1.4, gain: 0.32 },
-    drums: ({ dry, t0, beat }) => { dry.add(t0, drum("kick"), 0.32); dry.add(t0 + 2.5 * beat, drum("kick"), 0.22); for (let i = 0; i < 8; i++) dry.add(t0 + i * 0.5 * beat, drum("hat", 100 + i), i % 2 ? 0.05 : 0.08, 0.3); },
-    room: 1.1,
+    seed: 82, root: 54, mode: "dorian", bpm: 92, progA: [0, 0, 5, 5, 3, 3, 4, 4], progB: [5, 5, 3, 3, 0, 0, 4, 6],
+    pad: synthPad, padGain: 0.2, lead: bassFlute, leadGain: 0.46, melodyOctave: 12, grace: 0.5,
+    accomp: ostinato((f, d, b) => pulseBass(f, d, b * 0.7), "x.x.x.x.x.x.x.x.", 0.26),
+    drums: groove({ kick: "X.....x...X.....", clap: "....x.......x...", hat: "..x...x...x...x." }, { kick: 0.32, clap: 0.14, hat: 0.06 }, { hat: 0.35 }),
+    introGroove: true, room: 1.3,
   },
   modern_war: {
-    seed: 91, root: 47, mode: "aeolian", bpm: 120, progA: [0, 0, 5, 6, 0, 0, 3, 4], progB: [5, 5, 3, 3, 0, 0, 6, 4], busy: true,
-    pad: synthPad, padGain: 0.18, lead: synthLead, leadGain: 0.26, melodyOctave: 0,
-    accomp: arpeggio((f, d) => saws(f, d * 0.3, { voices: 2, detune: 0.01, cutoff: 1600, attack: 0.005, release: 0.05, square: true }), [0, 1, 2, 1, 0, 1, 2, 1], 0.14, 0),
-    bass: { beats: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], len: 0.45, gain: 0.26 },
-    drums: ({ dry, t0, beat, bar_index }) => {
-      dry.add(t0, drum("kick"), 0.42); dry.add(t0 + 1.5 * beat, drum("kick"), 0.3); dry.add(t0 + 2 * beat, drum("kick"), 0.42);
-      dry.add(t0 + beat, drum("snare", 110), 0.22); dry.add(t0 + 3 * beat, drum("snare", 111), 0.22);
-      for (let i = 0; i < 8; i++) dry.add(t0 + i * 0.5 * beat, drum("hat", 120 + i), 0.06, 0.35);
-      if (bar_index % 8 === 7) for (let i = 0; i < 4; i++) dry.add(t0 + (3 + i / 4) * beat, drum("snare", 130 + i), 0.15, 0);
-    },
-    drumsStopAtEnd: true, room: 0.8,
+    seed: 92, root: 47, mode: "phrygian", bpm: 126, progA: [0, 0, 1, 0, 0, 0, 6, 1], progB: [5, 5, 3, 3, 0, 0, 6, 1], busy: true,
+    pad: synthPad, padGain: 0.14, lead: synthLead, leadGain: 0.24, melodyOctave: 0, grace: 0.3,
+    accomp: both(ostinato((f, d, b) => pulseBass(f, d, b), "XxxxXxxxXxxxXx5x", 0.26), stabs([3.5], 0.16)),
+    drums: withFill(groove({ kick: "X..x..X...X..x..", clap: "....X.......X...", hat: "xxxxxxxxxxxxxxxx", taiko: "X...............", }, { kick: 0.42, clap: 0.2, hat: 0.04, taiko: 0.3 }, { hat: 0.35 }), "snare", 8, 0.16),
+    introGroove: true, drumsStopAtEnd: true, room: 0.8,
   },
 };
 
