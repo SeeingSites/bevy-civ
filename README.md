@@ -358,6 +358,11 @@ Computer players follow the same rules as you and are run by three pieces of cod
   both hunt enemies within reach and otherwise stay at their base.
 
 ## Controls
+- **Controller** (Xbox, PlayStation, Steam Deck; desktop and browser): the **left stick** moves a
+  pointer and **A** clicks with it; **right trigger** right-clicks; **B** closes / deselects; **X**
+  next unit; **Y** end turn; **right stick** or **D-pad** pan; **LB / RB** zoom (or scroll a window);
+  **left trigger** next unit on the tile; **Start** help; **Back** messages; stick clicks skip and
+  fortify
 - **Click / tap** a unit or city to select it; a bouncing arrow marks the selection
 - Where units share a tile they fan out and a **×N** badge shows how many there are; **click the
   tile again** or press **Tab** for the next one, or pick it from the list in the unit panel

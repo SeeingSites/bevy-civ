@@ -161,6 +161,7 @@ fn help_lines(topic: HelpTopic) -> Vec<String> {
             "Ships carry troops: a Galley or Frigate holds 2, a Galleon 4, a Transport 8. Move troops onto a ship of yours with room, or press I (Board ship) in a port where one lies; sail the ship and its troops go with it. To land, select a unit aboard (click the ship's tile again or press Tab) and click a land tile next to the ship - going ashore, like boarding from the shore, takes the rest of the unit's turn. Troops cannot attack from a ship, and go down with it if it sinks.",
             "A Carrier holds 4 aircraft and serves as an airfield: aircraft may fly within 8 tiles of your cities or carriers, and land on a carrier by flying to its tile. Aircraft on a carrier sail with it.",
             "Tribal villages dot the land: the first unit in finds gold, a technology, warriors who join you, maps of the area - or hostile tribesmen (Scouts rarely meet them).",
+            "Controller: the left stick moves a pointer and A clicks with it (anywhere: the map, buttons, windows). Right trigger: secondary click. B: close / deselect (Esc). X: next unit (N). Y: end the turn (Enter; press again to end it with units still waiting). Right stick or D-pad: pan. LB / RB: zoom out / in, or scroll the window under the pointer. Left trigger: next unit on the tile (Tab). Start: help. Back: messages. Stick clicks: skip (left), fortify (right).",
         ]
         .into_iter()
         .map(String::from)
