@@ -114,7 +114,7 @@ const sounds = {
   },
 };
 
-// Background music is written by music.cjs.
+// Background music is written by score.cjs.
 
 /** 16-bit PCM mono WAV. */
 function wav(samples) {
