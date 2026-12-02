@@ -91,6 +91,24 @@ describe("versions and order of play", () => {
     expect(host).toMatchObject({ your_move: false, host: true });
   });
 
+  it("refuses a turn from a build with older rules than the game has been played under", async () => {
+    const withRules = (r, opts) => Object.assign(save(opts), { rules: r });
+    const made = await call("create", { seats: [0, 1], next_seat: 1, turn: 1, title: "Rome", save: pack(withRules(2)) });
+    expect(made.status).toBe(200);
+    const [host, guest] = [made.tokens[0], made.tokens[1]];
+    // The guest's build is older: refused, with a code the game turns into "update".
+    const older = await call("turn", { game: made.game, token: guest, base_version: 1, turn: 2, next_seat: 0, save: pack(withRules(1, { turn: 2 })) });
+    expect(older).toMatchObject({ status: 426, code: "update" });
+    // Same rules: fine. A newer build raises the game's rules for everyone after it.
+    expect(await call("turn", { game: made.game, token: guest, base_version: 1, turn: 2, next_seat: 0, save: pack(withRules(2, { turn: 2 })) })).toMatchObject({ status: 200, version: 2 });
+    expect(await call("turn", { game: made.game, token: host, base_version: 2, turn: 2, next_seat: 1, save: pack(withRules(3, { turn: 2 })) })).toMatchObject({ status: 200, version: 3 });
+    expect((await call("state", { game: made.game, token: guest })).rules).toBe(3);
+    expect(await call("turn", { game: made.game, token: guest, base_version: 3, turn: 3, next_seat: 0, save: pack(withRules(2, { turn: 3 })) })).toMatchObject({ status: 426 });
+    // Saves from before rules were recorded count as 0.
+    const plain = await newGame();
+    expect((await call("state", { game: plain.game, token: plain.host })).rules).toBe(0);
+  });
+
   it("refuses a turn built on an older version (the Continue rollback)", async () => {
     const g = await newGame();
     // The guest (last of the round) sends turn 2.

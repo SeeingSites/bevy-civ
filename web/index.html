@@ -245,7 +245,9 @@
           } else {
             pending = null;
             try { localStorage.removeItem(PENDING); } catch {}
-            const why = error.code === "stale" || error.code === "not_your_move"
+            const why = error.code === "update"
+              ? ""
+              : error.code === "stale" || error.code === "not_your_move"
               ? "Another move reached the server first, so this turn cannot count. Go back to your games and open this one again to play from the latest turn."
               : "This turn cannot count. Go back to your games and open this one again to play from the latest turn.";
             showSent("The turn was not accepted", `<p>${esc(error.message)}</p><p>${why}</p>`);

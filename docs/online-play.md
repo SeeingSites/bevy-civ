@@ -69,3 +69,20 @@ A server that enforces the rules would:
    the stored state and apply it with the seeded dice, and run the world's turn itself,
 3. hand each player only what their people can see (a per-seat view), so the hidden map stays hidden,
 4. keep the log of orders, which also gives replays and lets a disputed game be checked.
+
+## Versions
+
+Players can be on different builds of the game: the website updates on every merge, an installed
+web app keeps its build until its tabs are closed, and a desktop download stays as it was. Two
+checks keep one game from mixing two sets of rules or losing data:
+
+- **The save format** is checked by every build when it loads a game: a save holding a field this
+  build does not know (written by a newer build) is refused with a message to update the game,
+  instead of being loaded with that data dropped.
+- **The rules** are a number, `RULES` in `src/savegame.rs`, written into every save. The server
+  remembers the highest a game has seen (`games.rules`, migration 0004) and refuses a turn from a
+  build with lower rules (426, code `update`); a build refuses to load a game with higher rules.
+
+**Bump `RULES` whenever two builds would play the same turn differently** (a rule, a unit's
+numbers, the computer players' choices) **or when a save field is removed.** A new save field needs
+no bump.

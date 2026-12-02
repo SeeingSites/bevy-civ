@@ -357,6 +357,8 @@ fn send_turn(game: &str, token: &str, turn: u32, text: &str) -> (String, bool) {
             ("Your turn is sent: the next player can move now. The start menu shows when it is your move again.".into(), true)
         }
         Err(e) if e.retry => (format!("The turn was not sent: {} Your game is kept; end the turn again once the server can be reached.", e.message), false),
+        // A newer build has played this game: the server's message says to update.
+        Err(e) if e.code.as_deref() == Some("update") => (e.message, true),
         Err(e) => {
             let why = if matches!(e.code.as_deref(), Some("stale" | "not_your_move")) { "Another move reached the server first, so this turn cannot count." } else { "This turn cannot count." };
             (format!("The turn was not accepted: {} {why} Open the game again from the start menu to play from the latest turn.", e.message), true)
