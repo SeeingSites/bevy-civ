@@ -13,6 +13,13 @@ pub enum Road {
     Rail,
 }
 
+/// Civilization III: a road across a river is no road until Engineering builds the bridge. Rivers
+/// here run through tiles, so before Engineering a road on a river tile (outside a city) does not
+/// count.
+pub fn without_bridges(roads: &HashMap<Hex, Road>, rivers: &std::collections::HashSet<Hex>, cities: &std::collections::HashSet<Hex>) -> HashMap<Hex, Road> {
+    roads.iter().filter(|(h, _)| !rivers.contains(h) || cities.contains(h)).map(|(h, r)| (*h, *r)).collect()
+}
+
 /// Every road, railroad and city on the map.
 pub fn road_network<'a>(tiles: impl Iterator<Item = &'a HexTile>, cities: impl Iterator<Item = Hex>) -> HashMap<Hex, Road> {
     let mut roads: HashMap<Hex, Road> = tiles
@@ -122,6 +129,8 @@ pub fn terrain_cost(terrain: Terrain) -> Option<u32> {
         // Civilization III: jungle 3, marsh 2 (https://civilization.fandom.com/wiki/List_of_terrains_in_Civ3).
         Terrain::Jungle => Some(3),
         Terrain::Marsh => Some(2),
+        Terrain::FloodPlain => Some(1),
+        Terrain::Volcano => Some(3),
     }
 }
 
@@ -215,7 +224,7 @@ pub fn find_route_on(start: Hex, end: Hex, tile_map: &HashMap<Hex, Terrain>, roa
                 (inshore || ports.contains(&to) || to == end).then_some(SCALE)
             }
             Travel::Air => Some(SCALE),
-            Travel::Wheels { .. } if matches!(terrain, Terrain::Mountain | Terrain::Jungle) => None,
+            Travel::Wheels { .. } if matches!(terrain, Terrain::Mountain | Terrain::Volcano | Terrain::Jungle) => None,
             Travel::Wheels { boats } => {
                 if terrain == Terrain::Water {
                     if boats { Some(3 * SCALE) } else { (to == end).then_some(SCALE) }
@@ -429,5 +438,17 @@ mod tests {
         let forest: Vec<(Hex, Terrain)> = tiles.iter().map(|(h, t)| (*h, if *t == Terrain::Plains { *t } else { Terrain::Forest })).collect();
         assert!(find_route(Hex::new(0, 1), Hex::new(4, 1), forest.iter().copied(), &none, land_travel(true, false)).is_some());
         assert_eq!((terrain_cost(Terrain::Jungle), terrain_cost(Terrain::Marsh), terrain_cost(Terrain::Mountain)), (Some(3), Some(2), Some(3)));
+        assert_eq!((terrain_cost(Terrain::FloodPlain), terrain_cost(Terrain::Volcano)), (Some(1), Some(3)));
+        let volcanoes: Vec<(Hex, Terrain)> = tiles.iter().map(|(h, t)| (*h, if *t == Terrain::Plains { *t } else { Terrain::Volcano })).collect();
+        assert!(find_route(Hex::new(0, 1), Hex::new(4, 1), volcanoes.iter().copied(), &none, land_travel(true, false)).is_none());
+    }
+
+    #[test]
+    fn a_road_across_a_river_waits_for_engineering() {
+        let roads: HashMap<Hex, Road> = [(Hex::new(0, 0), Road::Road), (Hex::new(1, 0), Road::Road), (Hex::new(2, 0), Road::Rail)].into_iter().collect();
+        let rivers: std::collections::HashSet<Hex> = [Hex::new(1, 0), Hex::new(2, 0)].into_iter().collect();
+        let cities: std::collections::HashSet<Hex> = [Hex::new(2, 0)].into_iter().collect();
+        let open = without_bridges(&roads, &rivers, &cities);
+        assert!(open.contains_key(&Hex::new(0, 0)) && !open.contains_key(&Hex::new(1, 0)) && open.contains_key(&Hex::new(2, 0)));
     }
 }

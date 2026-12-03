@@ -3125,7 +3125,7 @@ pub fn update_tile_info(
             extras.extend(tile.improvements.iter().map(|i| format!("{:?}", i)));
             let seen = tile.resource.filter(|r| r.reveal_tech().is_none_or(|t| tech.researched.contains(&t)));
             // As our government (and a golden age) makes it.
-            let raw = bevy_civ::tiles::tile_yield(tile.terrain, &tile.improvements, seen, rivers.tiles.contains(&tile.coord));
+            let raw = bevy_civ::tiles::tile_yield_at(tile.coord, tile.terrain, &tile.improvements, seen, rivers.tiles.contains(&tile.coord));
             let (f, s, g) = bevy_civ::economy::tile_rule(raw, state.government, golden.active(PLAYER), false);
             let moves = match bevy_civ::pathfinding::terrain_cost(tile.terrain) {
                 _ if tile.has_road() => "road".to_string(),
@@ -3133,7 +3133,8 @@ pub fn update_tile_info(
                 Some(n) => format!("{n} moves"),
                 None => "by sea".to_string(),
             };
-            format!("{}  -  {f} food, {s} shields, {g} trade  ({moves})\n{}", tile.terrain.name(), extras.join(", "))
+            let shield = tile.terrain == Terrain::Grassland && bevy_civ::tiles::bonus_shield(tile.coord);
+            format!("{}{}  -  {f} food, {s} shields, {g} trade  ({moves})\n{}", tile.terrain.name(), if shield { " (with a shield)" } else { "" }, extras.join(", "))
         }
         Some(_) => "Unexplored".to_string(),
         None => String::new(),
@@ -3675,6 +3676,8 @@ fn minimap_color(terrain: Terrain) -> [u8; 3] {
         Terrain::Tundra => [170, 176, 160],
         Terrain::Jungle => [30, 92, 40],
         Terrain::Marsh => [86, 118, 92],
+        Terrain::FloodPlain => [150, 150, 78],
+        Terrain::Volcano => [110, 96, 88],
     }
 }
 

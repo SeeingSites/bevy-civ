@@ -110,7 +110,7 @@ function peak(x, y, w, h, r) {
   );
 }
 
-const TERRAIN_ROWS = ['grassland', 'plains', 'desert', 'forest', 'hills', 'mountain', 'water', 'tundra', 'jungle', 'marsh'];
+const TERRAIN_ROWS = ['grassland', 'plains', 'desert', 'forest', 'hills', 'mountain', 'water', 'tundra', 'jungle', 'marsh', 'floodplain', 'volcano'];
 
 function terrainFrame(col, row) {
   const kind = TERRAIN_ROWS[row];
@@ -260,6 +260,37 @@ function terrainFrame(col, row) {
     for (const [x, y, w, h] of spots) mounds.push([x + between(r, -8, 8), y + between(r, -6, 6), w * between(r, 0.9, 1.1), h * between(r, 0.9, 1.15)]);
     mounds.sort((a, b) => a[1] - b[1]);
     return g.svg + rim() + mounds.map((m) => mound(m[0], m[1], m[2], m[3], hue)).join('') + tufts(r, 8, ['#4d6a2a', '#a9bf63'], g.clip);
+  }
+
+  if (kind === 'floodplain') {
+    // Rich silt along a desert river: dark fertile ground, green growth and old flood channels.
+    const g = ground({ base: '#8f8a4a', dark: [92, 80, 40], light: [176, 182, 96], seed });
+    let land = `<g clip-path="url(#${g.clip})" fill="none" stroke-linecap="round">`;
+    for (let i = 0; i < 4; i++) {
+      const [x, y] = inHex(r, 18);
+      const w = between(r, 28, 46);
+      land += `<path d="M${n(x - w)},${n(y)} q${n(w / 2)},${n(between(r, -10, 10))} ${n(w)},0 t${n(w)},0" stroke="rgba(70,120,160,0.55)" stroke-width="${n(between(r, 3, 5))}"/>`;
+    }
+    for (let i = 0; i < 26; i++) {
+      const [x, y] = inHex(r, 16);
+      land += `<path d="M${n(x)},${n(y)} v-${n(between(r, 6, 11))}" stroke="${r() < 0.5 ? '#5f8f2e' : '#87ad3e'}" stroke-width="2.2"/>`;
+    }
+    land += '</g>';
+    return g.svg + tufts(r, 22, ['#6f9a33', '#a3bf52', '#4d7424'], g.clip) + land + rim();
+  }
+
+  if (kind === 'volcano') {
+    // A smoking cone among dark peaks, lava glowing in the crater and down its flanks.
+    const g = ground({ base: '#6c625a', dark: [52, 46, 42], light: [140, 128, 116], seed });
+    const peaks = [[CX - 56, CY + 44, 50, 46], [CX + 58, CY + 50, 48, 44]].map(([x, y, w, h]) => [x + between(r, -5, 5), y, w, h]);
+    const cx = CX + between(r, -4, 4), base = CY + 48, top = CY - 30;
+    let cone = `<path d="M${n(cx - 70)},${n(base)} L${n(cx - 16)},${n(top)} L${n(cx + 16)},${n(top)} L${n(cx + 70)},${n(base)} Z" fill="#5a4f48" stroke="#2e2622" stroke-width="2.5" stroke-linejoin="round"/>`;
+    cone += `<path d="M${n(cx - 16)},${n(top)} L${n(cx - 70)},${n(base)} L${n(cx - 30)},${n(base)} Z" fill="rgba(0,0,0,0.18)"/>`;
+    cone += `<ellipse cx="${n(cx)}" cy="${n(top + 1)}" rx="16" ry="5" fill="#ff8a1e" stroke="#7a2a08" stroke-width="2"/>`;
+    for (const dx of [-6, 5]) cone += `<path d="M${n(cx + dx)},${n(top + 4)} q${n(dx * 1.5)},20 ${n(dx * 3)},${n(between(r, 34, 48))}" fill="none" stroke="#ff6a10" stroke-width="3" stroke-linecap="round"/>`;
+    let smoke = '';
+    for (let i = 0; i < 4; i++) smoke += `<circle cx="${n(cx + between(r, -8, 14) + i * 4)}" cy="${n(top - 10 - i * 13)}" r="${n(7 + i * 3)}" fill="rgba(70,66,64,${n(0.6 - i * 0.1)})"/>`;
+    return g.svg + rim() + peaks.map((p) => peak(p[0], p[1], p[2], p[3], r)).join('') + cone + smoke;
   }
 
   // mountain

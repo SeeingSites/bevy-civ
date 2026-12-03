@@ -37,6 +37,8 @@ pub fn tile_yield(terrain: Terrain, improvements: &[Improvement], resource: Opti
         Terrain::Mountain => (0, 1, 0),
         Terrain::Forest => (1, 2, 0),
         Terrain::Tundra | Terrain::Jungle | Terrain::Marsh => (1, 0, 0),
+        Terrain::FloodPlain => (3, 0, 0),
+        Terrain::Volcano => (0, 3, 0),
     };
     let farmland = terrain.farmland();
     if improvements.contains(&Improvement::Farm) && farmland {
@@ -44,7 +46,7 @@ pub fn tile_yield(terrain: Terrain, improvements: &[Improvement], resource: Opti
     }
     if improvements.contains(&Improvement::Mine) {
         shields += match terrain {
-            Terrain::Hills | Terrain::Mountain => 2,
+            Terrain::Hills | Terrain::Mountain | Terrain::Volcano => 2,
             _ => 1,
         };
     }
@@ -74,6 +76,22 @@ pub fn tile_yield(terrain: Terrain, improvements: &[Improvement], resource: Opti
 }
 
 /// The city's own tile: worked for free, with a little extra (it is farmed, and the market is there).
+/// Civilization III's grassland with a shield: about one grassland tile in four yields a shield too,
+/// fixed by where it lies (the same in every build and every game on that map).
+pub fn bonus_shield(at: Hex) -> bool {
+    let h = (at.x as i64).wrapping_mul(73_856_093) ^ (at.y as i64).wrapping_mul(19_349_663);
+    h.rem_euclid(4) == 0
+}
+
+/// [`tile_yield`] for the tile at `at` (with grassland's shield where it has one).
+pub fn tile_yield_at(at: Hex, terrain: Terrain, improvements: &[Improvement], resource: Option<Resource>, river: bool) -> Yield {
+    let mut y = tile_yield(terrain, improvements, resource, river);
+    if terrain == Terrain::Grassland && bonus_shield(at) {
+        y.1 += 1;
+    }
+    y
+}
+
 pub fn centre_yield(tile: Yield) -> Yield {
     (tile.0 + 1, tile.1.max(1) + 1, tile.2 + 1)
 }
@@ -211,6 +229,20 @@ pub fn total(candidates: &[(Hex, Yield)], worked: &[Hex], centre: Yield) -> Yiel
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn civ_threes_flood_plains_volcanoes_and_shield_grassland() {
+        assert_eq!(tile_yield(Terrain::FloodPlain, &[], None, false), (3, 0, 0));
+        assert_eq!(tile_yield(Terrain::Volcano, &[], None, false), (0, 3, 0));
+        assert_eq!(tile_yield(Terrain::FloodPlain, &[Improvement::Farm], None, true), (4, 0, 1));
+        // About a quarter of grassland has its shield, always the same tiles.
+        let grass: Vec<Hex> = hexx::shapes::hexagon(Hex::ZERO, 20).collect();
+        let with = grass.iter().filter(|h| bonus_shield(**h)).count() as f32 / grass.len() as f32;
+        assert!((0.18..0.32).contains(&with), "{with}");
+        let at = *grass.iter().find(|h| bonus_shield(**h)).unwrap();
+        assert_eq!(tile_yield_at(at, Terrain::Grassland, &[], None, false), (2, 1, 0));
+        assert_eq!(tile_yield_at(at, Terrain::Plains, &[], None, false), (1, 1, 0));
+    }
+
     use super::*;
 
     #[test]

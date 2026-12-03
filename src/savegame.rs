@@ -37,7 +37,7 @@ pub const VERSION: u32 = 1;
 /// older than the game has seen, so players on the website and on older desktop builds cannot mix
 /// two sets of rules in one game. New save fields need no bump: a build refuses a save holding
 /// fields it does not know (see [`SaveGame::parse`]).
-pub const RULES: u32 = 2;
+pub const RULES: u32 = 3;
 
 /// Why a game from a newer build cannot be played here.
 pub const NEEDS_UPDATE: &str = "This game was last played with a newer version of Bevy Civ. Update the game to keep playing it: on the web, close every tab of the game and open it again; on the desktop, download the latest release.";

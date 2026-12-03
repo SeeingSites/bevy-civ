@@ -61,6 +61,8 @@ fn terrain_row(terrain: Terrain) -> usize {
         Terrain::Tundra => 7,
         Terrain::Jungle => 8,
         Terrain::Marsh => 9,
+        Terrain::FloodPlain => 10,
+        Terrain::Volcano => 11,
     }
 }
 
@@ -284,7 +286,7 @@ pub fn show_city_area(
     for (hex, _) in supplies.territory.iter().filter(|(_, (o, home))| *o == PLAYER && *home == city.position) {
         let Some(tile) = tiles.iter().find(|t| t.coord == *hex) else { continue };
         let resource = tile.resource.filter(|r| r.reveal_tech().is_none_or(|t| tech.researched.contains(&t)));
-        let mut y = bevy_civ::tiles::tile_yield(tile.terrain, &tile.improvements, resource, rivers.tiles.contains(hex));
+        let mut y = bevy_civ::tiles::tile_yield_at(*hex, tile.terrain, &tile.improvements, resource, rivers.tiles.contains(hex));
         if harbor && tile.terrain == Terrain::Water {
             y.0 += 1;
         }
