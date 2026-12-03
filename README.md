@@ -11,10 +11,12 @@ Turn-based, Civilization-style empire building on a hex map, playable in the bro
 
 ## Current Features
 - Hex map with terrain, rivers, resources, roads, railroads, farms, mines and pollution
-- Terrain slows movement as in Civ: hills and forest cost 2 moves, mountains 3, and a unit that lacks
+- Terrain slows movement as in Civilization III: hills, forest and marsh cost 2 moves, mountains and
+  jungle 3, and a unit that lacks
   the moves still enters but is worn out for the turns it owes (a one-move unit takes 2 turns a hill,
-  3 a mountain); roads triple movement and railroads make it free. Wheeled units (chariots,
-  catapults, cannon, artillery) keep out of forest and mountains unless a road leads through
+  3 a mountain); roads triple movement and railroads make it free. Every land unit can cross
+  mountains; wheeled units (chariots, catapults, cannon, artillery) keep out of mountains and
+  jungle unless a road leads through
 - Cities that grow (up to 6, 12 with an Aqueduct or a river, beyond with a Sewer System), can
   starve, and need happy citizens: disorder stops growth, production, science and taxes
 - An economy after Civilization III: trade from the land, corruption and waste by distance from a
@@ -560,7 +562,7 @@ working directory.
 - **Resistance**: a captured city produces nothing for 1 turn plus 1 per 3 citizens (up to 6); a
   garrison of two settles it twice as fast.
 - **Working the land**: every tile yields food, shields and trade - grassland 2/0/0, plains 1/1/0,
-  desert 0/1/0, hills 1/0/0, mountains 0/1/0, forest 1/2/0, ocean 1/0/2, and as in Civilization III
+  desert 0/1/0, hills 1/1/0, mountains 0/1/0, forest 1/2/0, ocean 1/0/2, and as in Civilization III
   tundra (near the poles), jungle (the wet tropics) and marsh (the great wetlands) 1/0/0 - plus farms (+1 food),
   mines (+2 shields on hills and mountains, +1 elsewhere), roads (+1 trade on flat land), railroads
   (+1 shield), resources and rivers (+1 trade); a Harbor adds a food to worked ocean tiles. The
@@ -571,8 +573,8 @@ working directory.
   trade (luxury is the way to it). As in Civilization III a farm needs fresh water - a river on or
   beside the tile, or the sea, a lake, a city or another farm beside it - until Electricity brings
   water anywhere; tundra, jungle and marsh cannot be farmed, but a worker clears jungle and marsh
-  into grassland (T), as it clears forest, desert and hills into plains. Jungle and marsh cost two
-  moves and give cover (+25% and +20% defence). Workers farm and
+  into grassland (T), as it clears forest, desert and hills into plains. Jungle costs three moves and
+  marsh two, and both give cover (+25% and +20% defence). Workers farm and
   mine, then road the farmed flat land. Each working citizen works one tile of its city's area and
   every citizen eats 2 food; the city's own tile is worked for free with a bonus. A city grows when
   its food box fills: 20 food as a town (up to size 6), 40 as a city (to 12), 60 as a metropolis;
