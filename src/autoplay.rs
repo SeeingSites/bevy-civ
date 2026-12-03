@@ -239,6 +239,15 @@ fn troubles(world: &mut World) {
     let (cartels, cells, raids) = world.resource::<GameState>().raiders;
     println!("--- troubles: {drugs} cities with a drug trade, {scandals} in a food scandal; {police} Police Stations, {safety} Food Safety Agencies, {gm} GM Farms; {moved} migrants ({abroad} abroad)");
     println!("--- raiders: {cartels} cartel bands and {cells} terror cells formed; {raids} raids on undefended cities");
+    {
+        use bevy_civ::terrain::{HexTile, Terrain};
+        let mut q = world.query::<&HexTile>();
+        let mut count = |t: Terrain| q.iter(world).filter(|h| h.terrain == t).count();
+        let (flood, volcano) = (count(Terrain::FloodPlain), count(Terrain::Volcano));
+        let mut q = world.query::<&HexTile>();
+        let shields = q.iter(world).filter(|h| h.terrain == Terrain::Grassland && bevy_civ::tiles::bonus_shield(h.coord)).count();
+        println!("--- terrain: {flood} flood plains, {volcano} volcanoes, {shields} grassland with a shield");
+    }
 }
 
 fn armies(world: &mut World) {

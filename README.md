@@ -563,7 +563,9 @@ working directory.
   garrison of two settles it twice as fast.
 - **Working the land**: every tile yields food, shields and trade - grassland 2/0/0, plains 1/1/0,
   desert 0/1/0, hills 1/1/0, mountains 0/1/0, forest 1/2/0, ocean 1/0/2, and as in Civilization III
-  tundra (near the poles), jungle (the wet tropics) and marsh (the great wetlands) 1/0/0 - plus farms (+1 food),
+  tundra (near the poles), jungle (the wet tropics) and marsh (the great wetlands) 1/0/0, flood
+  plains (desert along a river) 3/0/0 and volcanoes (some mountains) 0/3/0; about one grassland
+  tile in four has a shield (2/1/0, "with a shield" in the tile's description) - plus farms (+1 food),
   mines (+2 shields on hills and mountains, +1 elsewhere), roads (+1 trade on flat land), railroads
   (+1 shield), resources and rivers (+1 trade); a Harbor adds a food to worked ocean tiles. The
   government changes it: under Despotism and Anarchy a tile giving 3 or more of anything gives one
@@ -574,7 +576,12 @@ working directory.
   beside the tile, or the sea, a lake, a city or another farm beside it - until Electricity brings
   water anywhere; tundra, jungle and marsh cannot be farmed, but a worker clears jungle and marsh
   into grassland (T), as it clears forest, desert and hills into plains. Jungle costs three moves and
-  marsh two, and both give cover (+25% and +20% defence). Workers farm and
+  marsh two, and both give cover (+25% and +20% defence). As in Civilization III, flood plains
+  breed disease (a city with one within two tiles and no Aqueduct now and then loses a citizen,
+  half as often with Medicine; troops camped there fall sick), and a volcano (3 moves, +80%
+  defence, closed to wheels) erupts now and then, wrecking the works around it, burning troops
+  and killing a citizen in a city beside it. A road on a river is no road until Engineering builds
+  bridges. Workers farm and
   mine, then road the farmed flat land. Each working citizen works one tile of its city's area and
   every citizen eats 2 food; the city's own tile is worked for free with a bonus. A city grows when
   its food box fills: 20 food as a town (up to size 6), 40 as a city (to 12), 60 as a metropolis;

@@ -377,7 +377,12 @@ pub fn process_ai_turn(
     let mut enemy_armies_of: HashMap<u32, std::collections::HashSet<Hex>> = HashMap::new();
     // Each civilization's airfields: its cities and its carriers.
     let carriers: Vec<(Hex, u32)> = units.iter().filter(|(_, u)| u.unit_type == UnitType::Carrier).map(|(_, u)| (u.position, u.owner)).collect();
-    let roads = road_network(tiles.iter(), city_positions.iter().map(|(p, _)| *p));
+    let all_roads = road_network(tiles.iter(), city_positions.iter().map(|(p, _)| *p));
+    // Civilization III: roads across rivers are no roads until Engineering (see `without_bridges`).
+    let city_set: std::collections::HashSet<Hex> = city_positions.iter().map(|(p, _)| *p).collect();
+    let river_roads: std::collections::HashSet<Hex> = all_roads.keys().copied().filter(|h| ground_at(*h).river).collect();
+    let bridgeless = crate::pathfinding::without_bridges(&all_roads, &river_roads, &city_set);
+    let engineers: std::collections::HashSet<u32> = civs.players.iter().filter(|c| c.tech.researched.contains(&Tech::Engineering)).map(|c| c.id).collect();
     let terrain_at: HashMap<Hex, Terrain> = land.iter().copied().collect();
     let polluted: std::collections::HashSet<Hex> = tiles.iter().filter(|t| t.is_polluted()).map(|t| t.coord).collect();
     let forts: std::collections::HashSet<Hex> = tiles.iter().filter(|t| t.improvements.contains(&Improvement::Fortress)).map(|t| t.coord).collect();
@@ -465,6 +470,7 @@ pub fn process_ai_turn(
             continue;
         }
         let owner = unit.owner;
+        let roads = if engineers.contains(&owner) { &all_roads } else { &bridgeless };
         let civ = civs.players.iter().find(|c| c.id == owner);
         let aggression = civ.map(|c| c.aggression).unwrap_or(0.8);
         let can_sail = civ.is_some_and(|c| c.tech.researched.contains(&Tech::Seafaring));

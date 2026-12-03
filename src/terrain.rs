@@ -25,6 +25,10 @@ pub enum Terrain {
     Jungle,
     /// Wetland: slow going; drained, it becomes grassland.
     Marsh,
+    /// Civilization III: rich silt where a river crosses the desert - 3 food, but disease.
+    FloodPlain,
+    /// Civilization III: a mountain that may erupt - 3 shields, +80% defence, and danger nearby.
+    Volcano,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
@@ -100,6 +104,8 @@ impl Terrain {
             Terrain::Tundra => "Tundra",
             Terrain::Jungle => "Jungle",
             Terrain::Marsh => "Marsh",
+            Terrain::FloodPlain => "Flood Plain",
+            Terrain::Volcano => "Volcano",
         }
     }
 
@@ -115,13 +121,15 @@ impl Terrain {
             Terrain::Tundra => Color::srgb(0.62, 0.66, 0.6),
             Terrain::Jungle => Color::srgb(0.1, 0.38, 0.14),
             Terrain::Marsh => Color::srgb(0.34, 0.46, 0.36),
+            Terrain::FloodPlain => Color::srgb(0.55, 0.55, 0.3),
+            Terrain::Volcano => Color::srgb(0.4, 0.36, 0.33),
         }
     }
 
 
     /// Land that can be farmed (given fresh water: see `tiles::irrigable`).
     pub fn farmland(&self) -> bool {
-        matches!(self, Terrain::Grassland | Terrain::Plains | Terrain::Desert | Terrain::Hills)
+        matches!(self, Terrain::Grassland | Terrain::Plains | Terrain::Desert | Terrain::Hills | Terrain::FloodPlain)
     }
 
     pub fn can_transform_to(&self) -> Option<Terrain> {
@@ -325,6 +333,9 @@ pub fn random_resource(rng: &mut impl Rng, terrain: Terrain) -> Option<Resource>
         Terrain::Tundra => (16, &[Furs, Oil, Furs, Game, Uranium]),
         Terrain::Jungle => (17, &[Rubber, Gems, Spices, Ivory, Dyes, Silk, Game]),
         Terrain::Marsh => (12, &[Oil, Dyes, Spices]),
+        // Civilization III: flood plains can hold wheat; volcanic slopes the mountain's ores.
+        Terrain::FloodPlain => (14, &[Wheat]),
+        Terrain::Volcano => (18, &[Iron, Gold, Gems, Coal, Aluminum]),
     };
     (rng.gen_range(0..100) < chance).then(|| options[rng.gen_range(0..options.len())])
 }

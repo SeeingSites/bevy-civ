@@ -752,6 +752,40 @@ pub struct Rivers {
     pub tiles: HashSet<Hex>,
 }
 
+/// Road tiles the player cannot use as roads yet: on a river, outside a city, until Engineering
+/// builds bridges (Civilization III; the computer players keep the same rule in `ai.rs`).
+#[derive(Resource, Default)]
+pub struct Bridges(pub HashSet<Hex>);
+
+impl Bridges {
+    /// The road network as the player may use it.
+    fn apply(&self, roads: HashMap<Hex, Road>) -> HashMap<Hex, Road> {
+        if self.0.is_empty() {
+            return roads;
+        }
+        roads.into_iter().filter(|(h, _)| !self.0.contains(h)).collect()
+    }
+}
+
+fn update_bridges(tech: Res<TechState>, rivers: Option<Res<Rivers>>, cities: Query<&City>, mut bridges: ResMut<Bridges>) {
+    let blocked: HashSet<Hex> = match rivers {
+        Some(rivers) if !tech.researched.contains(&Tech::Engineering) => {
+            let towns: HashSet<Hex> = cities.iter().map(|c| c.position).collect();
+            rivers.tiles.iter().copied().filter(|h| !towns.contains(h)).collect()
+        }
+        _ => HashSet::new(),
+    };
+    if bridges.0 != blocked {
+        bridges.0 = blocked;
+    }
+}
+
+/// About one mountain in eight is a volcano (fixed by where it stands).
+fn volcano_site(at: Hex) -> bool {
+    let h = (at.x as i64).wrapping_mul(83_492_791) ^ (at.y as i64).wrapping_mul(2_654_435_761);
+    h.rem_euclid(8) == 0
+}
+
 impl Rivers {
     /// Traces rivers from some hills and mountains, always downhill (and towards the sea), until they
     /// reach water. Roughly one river per sixty land tiles.
@@ -760,9 +794,9 @@ impl Rivers {
             Terrain::Water => 0,
             Terrain::Grassland | Terrain::Plains | Terrain::Desert => 1,
             Terrain::Forest | Terrain::Jungle => 2,
-            Terrain::Tundra | Terrain::Marsh => 1,
+            Terrain::Tundra | Terrain::Marsh | Terrain::FloodPlain => 1,
             Terrain::Hills => 3,
-            Terrain::Mountain => 4,
+            Terrain::Mountain | Terrain::Volcano => 4,
         };
         // Distance from the sea, by breadth-first search from every water tile.
         let mut to_sea: HashMap<Hex, i32> = terrain.iter().filter(|(_, t)| **t == Terrain::Water).map(|(h, _)| (*h, 0)).collect();
@@ -1128,6 +1162,8 @@ pub fn init_game(app: &mut App) {
         .init_resource::<Diplomacy>()
         .init_resource::<BarbarianState>()
         .init_resource::<online::OnlineSeats>()
+        .init_resource::<Bridges>()
+        .add_systems(Update, update_bridges)
         .init_resource::<TradeRoutes>()
         .init_resource::<SpaceRace>()
         .init_resource::<Foreign>()
@@ -1211,6 +1247,7 @@ fn setup_world(
     let mut map = MapData { layout, cells: HashSet::new(), water: HashSet::new(), terrain: HashMap::new(), min: Vec2::splat(f32::MAX), max: Vec2::splat(f32::MIN) };
     // A developed world: the land around every city already worked (see `developed_land`).
     let worked: HashMap<Hex, Vec<Improvement>> = if scenario.developed { developed_land(&scenario, &defs) } else { HashMap::new() };
+    let mut order: Vec<Hex> = Vec::new();
     for (row, line) in scenario.rows.iter().enumerate() {
         for (col, code) in line.chars().enumerate() {
             let hex = scenario::offset_to_hex(col as i32, row as i32);
@@ -1223,8 +1260,24 @@ fn setup_world(
             if terrain == Terrain::Water {
                 map.water.insert(hex);
             }
-            commands.spawn(HexTile { coord: hex, terrain, improvements: worked.get(&hex).cloned().unwrap_or_default(), resource: random_resource(&mut rng, terrain) });
+            order.push(hex);
         }
+    }
+    // Rivers, then what they and the mountains make of the land (Civilization III): desert along a
+    // river is flood plain, and some mountains are volcanoes.
+    let rivers = Rivers::generate(&map.terrain, &mut rng);
+    for hex in &order {
+        let t = map.terrain[hex];
+        let becomes = match t {
+            Terrain::Desert if rivers.tiles.contains(hex) => Terrain::FloodPlain,
+            Terrain::Mountain if volcano_site(*hex) => Terrain::Volcano,
+            _ => t,
+        };
+        map.terrain.insert(*hex, becomes);
+    }
+    for hex in order {
+        let terrain = map.terrain[&hex];
+        commands.spawn(HexTile { coord: hex, terrain, improvements: worked.get(&hex).cloned().unwrap_or_default(), resource: random_resource(&mut rng, terrain) });
     }
 
     // An online game: the first peoples are humans, moving in turn (the host first).
@@ -1448,7 +1501,7 @@ fn setup_world(
         transform.translation = home.extend(transform.translation.z);
         projection.scale = 1.0;
     }
-    commands.insert_resource(Rivers::generate(&map.terrain, &mut rng));
+    commands.insert_resource(rivers);
     // Tribal villages, clear of every people's starting cities and units.
     let starts: Vec<Hex> = defs
         .iter()
@@ -1691,7 +1744,7 @@ fn handle_map_click(
     mut selection: ResMut<Selection>,
     mut units: Query<(Entity, &mut Unit)>,
     mut cities: Query<(Entity, &mut City)>,
-    (tiles, walls_of, rivers, civs, supplies): (Query<&HexTile>, Query<&CityBuildings>, Res<Rivers>, Res<Civilizations>, Res<Supplies>),
+    (tiles, walls_of, rivers, civs, supplies, bridges): (Query<&HexTile>, Query<&CityBuildings>, Res<Rivers>, Res<Civilizations>, Res<Supplies>, Res<Bridges>),
     state: Res<GameState>,
     map: Res<MapData>,
     mut fog: ResMut<FogOfWar>,
@@ -1789,7 +1842,7 @@ fn handle_map_click(
                 let in_area = supplies.territory.get(&hex).is_some_and(|(o, home)| *o == PLAYER && *home == city.position);
                 if city.owner == PLAYER && in_area && hex != city.position && !own_units_here {
                     let value = |h: Hex| tiles.iter().find(|t| t.coord == h).map(|t| {
-                        let y = bevy_civ::tiles::tile_yield(t.terrain, &t.improvements, None, rivers.tiles.contains(&h));
+                        let y = bevy_civ::tiles::tile_yield_at(h, t.terrain, &t.improvements, None, rivers.tiles.contains(&h));
                         y.0 * 2 + y.1 * 2 + y.2
                     }).unwrap_or(0);
                     if let Some(message) = toggle_worked(&mut city, hex, value) {
@@ -1927,6 +1980,7 @@ fn handle_map_click(
         }
         let travel = player_travel(unit.unit_type, &ports);
         let roads = road_network(tiles.iter(), cities.iter().map(|(_, c)| c.position));
+    let roads = bridges.apply(roads);
         let Some(route) = find_route(unit.position, hex, tiles.iter().map(|t| (t.coord, t.terrain)), &roads, travel) else {
             log.push(if domain != Domain::Land { "There is no route to that tile." } else { "There is no route over land to that tile: troops cross the sea aboard ships." });
             continue;
@@ -2371,6 +2425,7 @@ fn continue_orders(
     (mut log, mut wonders, mut taken): (ResMut<GameLog>, ResMut<WorldWonders>, ResMut<JustCaptured>),
     mut dirty: ResMut<Dirty>,
     mut commands: Commands,
+    bridges: Res<Bridges>,
 ) {
     if std::mem::replace(&mut *last_turn, state.turn) == state.turn || state.victory.is_some() {
         return;
@@ -2384,6 +2439,7 @@ fn continue_orders(
     let ports: HashSet<Hex> = cities.iter().filter(|c| c.owner == PLAYER).map(|c| c.position).collect();
     let land: Vec<(Hex, Terrain)> = tiles.iter().map(|t| (t.coord, t.terrain)).collect();
     let roads = road_network(tiles.iter(), cities.iter().map(|c| c.position));
+    let roads = bridges.apply(roads);
     let berths: Vec<Berth> = units.iter().map(|(e, u, _)| Berth::of(e, &u)).collect();
     let mut arrived = Vec::new();
     for (entity, mut unit, order) in &mut units {
@@ -2454,6 +2510,7 @@ fn auto_explore(
     mut fog: ResMut<FogOfWar>,
     (mut log, mut dirty): (ResMut<GameLog>, ResMut<Dirty>),
     mut commands: Commands,
+    bridges: Res<Bridges>,
 ) {
     let new_turn = std::mem::replace(&mut *last_turn, state.turn) != state.turn;
     // Explorers keep out of the lands of peoples we are at peace with and have no right of passage
@@ -2469,6 +2526,7 @@ fn auto_explore(
     let ports: HashSet<Hex> = cities.iter().filter(|c| c.owner == PLAYER).map(|c| c.position).collect();
     let land: Vec<(Hex, Terrain)> = tiles.iter().map(|t| (t.coord, t.terrain)).filter(|(h, _)| !closed(h)).collect();
     let roads = road_network(tiles.iter(), cities.iter().map(|c| c.position));
+    let roads = bridges.apply(roads);
     let foreign: HashSet<Hex> = others.iter().filter(|u| u.owner != PLAYER).map(|u| u.position).collect();
     let enemy_armies: HashSet<Hex> = others
         .iter()
@@ -2539,12 +2597,14 @@ fn automate_workers(
     (map, tech, supplies, rivers): (Res<MapData>, Res<TechState>, Res<Supplies>, Res<Rivers>),
     mut fog: ResMut<FogOfWar>,
     mut commands: Commands,
+    bridges: Res<Bridges>,
 ) {
     if std::mem::replace(&mut *last_turn, state.turn) == state.turn || state.victory.is_some() {
         return;
     }
     let city_tiles: HashSet<Hex> = cities.iter().map(|c| c.position).collect();
     let roads = road_network(tiles.iter(), city_tiles.iter().copied());
+    let roads = bridges.apply(roads);
     let land: Vec<(Hex, Terrain)> = tiles.iter().map(|t| (t.coord, t.terrain)).collect();
     let steam = tech.researched.contains(&Tech::Railroad);
     let farms: HashSet<Hex> = tiles.iter().filter(|t| t.improvements.contains(&Improvement::Farm)).map(|t| t.coord).collect();
@@ -2613,6 +2673,7 @@ fn preview_route(
     (map, fog, wonders): (Res<MapData>, Res<FogOfWar>, Res<WorldWonders>),
     mut path: ResMut<PathPreview>,
     mut planned: Local<Option<(Hex, bevy_civ::pathfinding::Budget, Hex)>>,
+    bridges: Res<Bridges>,
 ) {
     let unit = selection.unit.and_then(|e| units.get(e).ok()).filter(|(u, _)| u.owner == PLAYER && u.build_turns_left.is_none());
     let Some((unit, order)) = unit else {
@@ -2636,6 +2697,7 @@ fn preview_route(
     let ports: HashSet<Hex> = cities.iter().filter(|c| c.owner == PLAYER).map(|c| c.position).collect();
     let travel = player_travel(unit.unit_type, &ports);
     let roads = road_network(tiles.iter(), cities.iter().map(|c| c.position));
+    let roads = bridges.apply(roads);
     let Some(route) = find_route(unit.position, target, tiles.iter().map(|t| (t.coord, t.terrain)), &roads, travel) else {
         path.set_if_neq(PathPreview::default());
         return;
@@ -5755,6 +5817,67 @@ fn process_turn(
             }
         }
     }
+    // Civilization III's volcanoes and flood plains.
+    {
+        // A volcano erupts now and then (about once in 150 turns): the land around it loses its
+        // works, troops on it and beside it are left with a single hit point, and a city beside
+        // it loses a citizen.
+        let volcanoes: Vec<Hex> = tiles.iter().filter(|t| t.terrain == Terrain::Volcano).map(|t| t.coord).collect();
+        for at in volcanoes {
+            if !rng.gen_bool(1.0 / 150.0) {
+                continue;
+            }
+            let around: HashSet<Hex> = hexx::shapes::hexagon(at, 1).collect();
+            for mut tile in tiles.iter_mut().filter(|t| around.contains(&t.coord)) {
+                tile.improvements.retain(|i| *i == Improvement::Pollution);
+            }
+            for (_, mut unit) in units.iter_mut().filter(|(_, u)| around.contains(&u.position) && u.unit_type.domain() == bevy_civ::unit::Domain::Land) {
+                unit.hp = unit.hp.min(1);
+            }
+            let mut struck = Vec::new();
+            for (mut city, _, _) in cities.iter_mut().filter(|(c, _, _)| around.contains(&c.position)) {
+                if city.population > 1 {
+                    city.population -= 1;
+                }
+                struck.push((city.name.clone(), city.owner));
+            }
+            dirty.map = true;
+            if fog.visible.contains(&at) || struck.iter().any(|(_, o)| *o == PLAYER) {
+                let towns = struck.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>().join(" and ");
+                log.push(if towns.is_empty() {
+                    "A volcano erupts: the land around it is laid waste and troops nearby are burned.".to_string()
+                } else {
+                    format!("A volcano erupts beside {towns}: the land around it is laid waste, citizens die and troops nearby are burned.")
+                });
+            }
+        }
+        // Flood plains breed disease: a city with flood plain within two tiles loses a citizen
+        // now and then (1 in 40 turns) unless it has an Aqueduct, half as often once its people
+        // know Medicine; troops camped on flood plain fall sick (1 in 10 turns, a hit point).
+        let plains: HashSet<Hex> = tiles.iter().filter(|t| t.terrain == Terrain::FloodPlain).map(|t| t.coord).collect();
+        if !plains.is_empty() {
+            let medicine = |owner: u32| if owner == PLAYER { tech.researched.contains(&Tech::Medicine) } else { civs.players.iter().any(|c| c.id == owner && c.tech.researched.contains(&Tech::Medicine)) };
+            let mut sick = Vec::new();
+            for (city, buildings, _) in cities.iter() {
+                let near = hexx::shapes::hexagon(city.position, 2).any(|h| plains.contains(&h));
+                let odds = if medicine(city.owner) { 1.0 / 80.0 } else { 1.0 / 40.0 };
+                if near && city.population > 1 && !buildings.has(Building::Aqueduct) && rng.gen_bool(odds) {
+                    sick.push(city.position);
+                }
+            }
+            for (mut city, _, _) in cities.iter_mut().filter(|(c, _, _)| sick.contains(&c.position)) {
+                city.population -= 1;
+                if city.owner == PLAYER {
+                    log.push(format!("Disease from the flood plains strikes {}: a citizen dies. An Aqueduct keeps it out.", city.name));
+                }
+            }
+            for (_, mut unit) in units.iter_mut().filter(|(_, u)| plains.contains(&u.position) && u.hp > 1) {
+                if rng.gen_bool(0.1) {
+                    unit.hp -= 1;
+                }
+            }
+        }
+    }
     // Our sentries wake when an enemy comes within two tiles (and stop watching once given orders).
     {
         let threats: Vec<Hex> = units
@@ -6713,7 +6836,7 @@ pub fn work_tiles(
     let yield_for = |owner: u32, hex: Hex| -> Option<bevy_civ::tiles::Yield> {
         let t = tile_at.get(&hex)?;
         let resource = t.resource.filter(|r| r.reveal_tech().is_none_or(|need| knows(owner, need)));
-        Some(bevy_civ::tiles::tile_yield(t.terrain, &t.improvements, resource, rivers.tiles.contains(&hex)))
+        Some(bevy_civ::tiles::tile_yield_at(hex, t.terrain, &t.improvements, resource, rivers.tiles.contains(&hex)))
     };
     let mut areas: HashMap<Hex, Vec<Hex>> = HashMap::new();
     for (hex, (_, home)) in &supplies.territory {
@@ -7155,6 +7278,7 @@ mod tests {
             .init_resource::<FogOfWar>()
             .init_resource::<Diplomacy>()
             .init_resource::<Supplies>()
+            .init_resource::<Bridges>()
             .init_resource::<GameLog>()
             .insert_resource(Dirty { map: false, ui: false })
             .add_systems(Update, auto_explore);
