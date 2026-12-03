@@ -836,16 +836,18 @@ Sound effects play when you select a unit or city, order troops, ships or aircra
 breaks out in sight, and on interface buttons. They are synthesised from code:
 `node tools/audio/generate.cjs` writes the small WAV files in `assets/sounds/` (no dependencies).
 
-**Music**: one original main theme, written for this game to stick in the head, arranged nine ways
-and played by recorded instruments: `node tools/audio/score.cjs` writes the score as MIDI and renders
-it with fluidsynth through the FluidR3 General MIDI soundfont (Frank Wen, MIT licence; `apt install
-fluidsynth fluid-soundfont-gm ffmpeg`) into `assets/music/*.ogg`. The title theme plays on the menu;
-in a game, the theme's setting for your age (shakuhachi, harp and hand drums; recorder and lute;
-piano and strings; synths and a drum kit), turned into a war march - brass, timpani and taiko in a
-darker mode - while you are at war with another people. Drums and bass set a driving 3-3-2 groove
-before the tune comes in; the second statement adds a countermelody and climbs a whole tone. A
-change fades one piece into the next, and a piece rests a little before it plays again. The Music
-button turns it off and keeps the effects.
+**Music**: one original march, written for this game in the manner of the 8-bit adventure
+overworld themes - a long note that leaps a fifth and climbs by triplets to the octave, an answer
+that falls home, the "hero cadence" (flat six, flat seven, home) - played by ancient instruments:
+pan pipes, the shanai (for the aulos), harp and dulcimer (lyre and psaltery), bagpipe, fiddle,
+koto, kalimba, sitar, war horns, a choir, frame drums, tabor, taiko and kettle drums. `node
+tools/audio/score.cjs` writes it as MIDI and renders it with fluidsynth through the FluidR3 General
+MIDI soundfont (Frank Wen, MIT licence; `apt install fluidsynth fluid-soundfont-gm ffmpeg`) into
+`assets/music/*.ogg`. The title march plays on the menu; in a game, your age's setting of it
+(major and bright), turned to minor, faster and louder while you are at war with another people.
+Drums and an oom-pah bass set the march going before the tune; the second statement adds a
+countermelody and climbs a whole tone. A change fades one piece into the next, and a piece rests a
+little before it plays again. The Music button turns it off and keeps the effects.
 
 Players switch sound off with **V** or the Sound button; the choice is saved in `sound.json` (or the
 browser's localStorage). To build without audio support at all (no ALSA needed on Linux), turn off

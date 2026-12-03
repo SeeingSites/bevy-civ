@@ -5,14 +5,16 @@
  * General MIDI soundfont (Debian/Ubuntu: apt install fluidsynth fluid-soundfont-gm; MIT licence,
  * Frank Wen) - or another .sf2 given as SOUNDFONT=path.
  *
- * The theme is this game's own, written note by note to stick: a short-long pickup that leaps up a
- * fifth and steps back down, answered first with a half close and then home; a climbing middle;
- * the hook again. Every piece is that tune: the title theme in full, and for each age of the game a
- * peace setting and a war setting. War turns the same notes exotic (phrygian dominant) and hands
- * them to brass over timpani and taiko; the ages change the instruments (shakuhachi, harp and hand
- * drums; recorder and lute; piano and strings; synths and a drum kit). The style is driving and
- * rhythmic - drums and bass set a groove of 3-3-2 before the tune comes in, as in adventure serials -
- * and the second statement adds a countermelody and climbs a whole tone for the lift.
+ * The theme is this game's own: a heroic overworld march in the manner of the 8-bit adventure
+ * scores - a long note that leaps up a fifth in dotted rhythm and climbs by triplets to the octave,
+ * an answer that falls home, then the "hero cadence" (flat six, flat seven, home) that makes such
+ * marches feel triumphant, and the fanfare again. Only that manner is borrowed; the tune is ours.
+ * It is played by ancient instruments: pan pipes, the double-reed shanai (the ancient aulos), harp
+ * and dulcimer for lyre and psaltery, bagpipe, fiddle, koto, kalimba, sitar, war horns, a choir, and
+ * frame drums, tabor, taiko and kettle drums. Every piece is that march: the title in full, and for
+ * each age a peace setting (major, bright) and a war setting (the same notes in minor, faster,
+ * louder). Drums and an oom-pah bass set the march going for two bars before the tune; the second
+ * statement adds a countermelody and climbs a whole tone.
  */
 "use strict";
 const fs = require("fs");
@@ -34,32 +36,42 @@ function rng(seed) {
 }
 
 // ---- the theme ---------------------------------------------------------------------------------
-// Scale steps from the home note (0), and lengths in beats; null is a rest. Sixteen bars of 4/4.
-const HOOK = [[0, 0.75], [0, 0.25], [4, 1.5], [3, 0.5], [2, 0.5], [1, 0.5], [2, 0.5], [3, 0.5], [4, 2]];
-const ANSWER_OPEN = [[0, 0.75], [0, 0.25], [4, 1.5], [5, 0.5], [6, 0.5], [5, 0.5], [4, 0.5], [3, 0.5], [4, 2]];
-const ANSWER_HOME = [[0, 0.75], [0, 0.25], [4, 1.5], [5, 0.5], [4, 0.5], [3, 0.5], [2, 0.5], [1, 0.5], [0, 2]];
-const MIDDLE = [[2, 1], [4, 1], [6, 1.5], [5, 0.5], [4, 3], [null, 1], [3, 1], [5, 1], [7, 1.5], [6, 0.5], [4, 2], [null, 0.5], [4, 0.5], [5, 0.5], [6, 0.5]];
-const THEME = [...HOOK, ...ANSWER_OPEN, ...HOOK, ...ANSWER_HOME, ...MIDDLE, ...HOOK, ...ANSWER_HOME];
+// Scale steps from the home note (0), and lengths in beats; null is a rest; {s: n} is a note n
+// semitones above the home note (for the hero cadence's borrowed notes). Sixteen bars of 4/4.
+const T3 = 1 / 3;
+const FANFARE = [[0, 1.5], [4, 0.5], [4, 0.75], [3, 0.25], [4, 1], [5, 0.5], [6, 0.5], [7, 2], [null, T3], [6, T3], [5, T3]];
+const ANSWER = [[4, 1.5], [2, 0.5], [2, 0.75], [1, 0.25], [2, 1], [3, 0.5], [2, 0.5], [1, 2], [null, 1]];
+const HOME = [[4, 1.5], [5, 0.5], [4, 0.75], [3, 0.25], [2, 1], [1, 0.5], [2, 0.5], [0, 3]];
+const s = (n) => ({ s: n });
+const HERO = [
+  [s(15), 1.5], [s(12), 0.5], [s(8), 1], [s(12), 1], // over flat six
+  [s(14), 1.5], [s(10), 0.5], [s(14), 1], [s(17), 1], // over flat seven
+  [s(19), 2], [s(17), 0.5], [s(16), 0.5], [s(14), 1], // home
+  [s(12), 0.75], [s(11), 0.25], [s(12), 0.75], [s(14), 0.25], [s(11), 2], // and the turn back
+];
+const THEME = [...FANFARE, ...ANSWER, ...FANFARE, ...HOME, ...HERO, ...FANFARE, ...HOME];
+const REPRISE = [...FANFARE, ...ANSWER, ...FANFARE, ...HOME];
 
 // The chords under it, two to a bar, as semitones from the home note.
 const CH = {
-  i: [0, 3, 7], I: [0, 4, 7], III: [3, 7, 10], iv: [5, 8, 12], v: [7, 10, 14], V: [7, 11, 14],
-  VI: [8, 12, 15], VII: [10, 14, 17], bII: [1, 5, 8], bvii: [10, 13, 17],
+  I: [0, 4, 7], i: [0, 3, 7], ii: [2, 5, 9], iv: [5, 8, 12], IV: [5, 9, 12], V: [7, 11, 14],
+  vi: [9, 12, 16], VI: [8, 12, 15], VII: [10, 14, 17],
 };
 const HARMONY = {
-  // Minor: i - VI VII | i - iv V | i - VI VII | i - V i | III | VII | iv | V | i - VI VII | i - V i
-  peace: ["i", "i", "VI", "VII", "i", "i", "iv", "V", "i", "i", "VI", "VII", "i", "i", "V", "i",
-    "III", "III", "VII", "VII", "iv", "iv", "V", "V", "i", "i", "VI", "VII", "i", "i", "V", "i"],
-  // Phrygian dominant: the same shape, darker and stranger.
-  war: ["I", "I", "bII", "I", "I", "I", "iv", "bII", "I", "I", "bII", "I", "I", "I", "bII", "I",
-    "iv", "iv", "bvii", "bvii", "iv", "iv", "bII", "bII", "I", "I", "bII", "I", "I", "I", "bII", "I"],
+  // Major: I | IV V | I vi | ii V | I | IV V | I IV | V I || bVI | bVII | I | V || I | IV V | I IV | V I
+  peace: ["I", "I", "IV", "V", "I", "vi", "ii", "V", "I", "I", "IV", "V", "I", "IV", "V", "I",
+    "VI", "VI", "VII", "VII", "I", "I", "V", "V", "I", "I", "IV", "V", "I", "IV", "V", "I"],
+  // The same march in minor for war.
+  war: ["i", "i", "iv", "V", "i", "VI", "iv", "V", "i", "i", "iv", "V", "i", "iv", "V", "i",
+    "VI", "VI", "VII", "VII", "i", "i", "V", "V", "i", "i", "iv", "V", "i", "iv", "V", "i"],
 };
 const MODES = {
+  ionian: [0, 2, 4, 5, 7, 9, 11],
   aeolian: [0, 2, 3, 5, 7, 8, 10],
-  dorian: [0, 2, 3, 5, 7, 9, 10],
-  phrygianDominant: [0, 1, 4, 5, 7, 8, 10],
 };
 const pitch = (tonic, mode, step) => tonic + 12 * Math.floor(step / 7) + MODES[mode][((step % 7) + 7) % 7];
+/** A {s} note: in minor, the major third and sixth turn minor (the leading tone stays). */
+const semis = (n, mode) => (mode === "aeolian" && [4, 9].includes(((n % 12) + 12) % 12) ? n - 1 : n);
 
 // ---- a MIDI file -------------------------------------------------------------------------------
 class Song {
@@ -114,7 +126,8 @@ const GM = {
   trumpet: 56, trombone: 57, horn: 60, brass: 61, synthBrass: 62, oboe: 68, clarinet: 71, flute: 73,
   recorder: 74, panFlute: 75, shakuhachi: 77, ocarina: 79, squareLead: 80, sawLead: 81, warmPad: 89,
   haloPad: 94, nylon: 24, acousticBass: 32, fingerBass: 33, synthBass: 38, contrabass: 43, cello: 42,
-  koto: 107, sitar: 104, taiko: 116, melodicTom: 117,
+  koto: 107, sitar: 104, taiko: 116, melodicTom: 117, dulcimer: 15, kalimba: 108, bagpipe: 109,
+  fiddle: 110, shanai: 111, woodblock: 115,
 };
 const DRUM = { kick: 36, snare: 38, clap: 39, lowTom: 41, hat: 42, midTom: 47, hiTom: 50, crash: 49, tambourine: 54, hiBongo: 60, loBongo: 61, conga: 63, loConga: 64, shaker: 70, cabasa: 69 };
 
@@ -141,8 +154,11 @@ function arrange(p) {
     const bar16 = t < 0 ? 0 : t < themeBars ? t : t - themeBars;
     const [c1, c2] = [chordsAt(bar16, 0, lift), chordsAt(bar16, 1, lift)];
     const big = t >= 8 || t < 0 ? 1 : 0.85; // quieter while the tune first comes in
-    // Bass on the chord roots, in the 3-3-2 the drums keep.
-    if (p.bass) for (const [at, c] of [[0, c1], [1.5, c1], [3, c2]]) song.note(p.bass.prog, b * 4 + at, at === 3 ? 1 : 1.5, c[0] - 24 + (c[0] - 24 < 28 ? 12 : 0), p.bass.vel * big);
+    // Bass: oom-pah, root and fifth on every beat, as a march walks.
+    const low = (m) => m - 24 + (m - 24 < 28 ? 12 : 0);
+    if (p.bass) for (const [at, c, k] of [[0, c1, 0], [1, c1, 2], [2, c2, 0], [3, c2, 2]]) song.note(p.bass.prog, b * 4 + at, 0.9, low(c[0]) + (k ? 7 : 0), p.bass.vel * big * (at % 2 ? 0.8 : 1));
+    // The "pah": short chords on the off-beats.
+    if (p.chuck && t >= 0) for (const [at, c] of [[1, c1], [3, c2]]) for (const m of c) song.note(p.chuck.prog, b * 4 + at, 0.45, m + 12 * p.chuck.octave, p.chuck.vel * big, 0.4);
     // Ostinato: eighths or sixteenths on root and fifth.
     if (p.ostinato) [...p.ostinato.steps].forEach((ch, i) => {
       if (ch === ".") return;
@@ -159,12 +175,15 @@ function arrange(p) {
   const play = (prog, from, notes, octave, vel, lift = 0, mode = p.mode) => {
     let at = from;
     for (const [step, len] of notes) {
-      if (step !== null) song.note(prog, at, len, pitch(p.tonic + lift, mode, step) + 12 * octave, vel * (len >= 2 ? 1 : 0.92));
+      if (step !== null) {
+        const m = typeof step === "object" ? p.tonic + lift + semis(step.s, mode) : pitch(p.tonic + lift, mode, step);
+        song.note(prog, at, len, m + 12 * octave, vel * (len >= 2 ? 1 : 0.92));
+      }
       at += len;
     }
   };
   play(p.lead.prog, intro * 4, THEME, p.lead.octave, p.lead.vel);
-  const r0 = (intro + themeBars) * 4, lift = p.lift ? 2 : 0, half = [...HOOK, ...ANSWER_OPEN, ...HOOK, ...ANSWER_HOME];
+  const r0 = (intro + themeBars) * 4, lift = p.lift ? 2 : 0, half = REPRISE;
   play((p.answer || p.lead).prog, r0, half, (p.answer || p.lead).octave, (p.answer || p.lead).vel, lift);
   // Countermelody in the reprise: long notes a third and a sixth above the chord roots.
   if (p.counter) for (let b = 0; b < reprise; b++) for (const half2 of [0, 1]) {
@@ -173,7 +192,7 @@ function arrange(p) {
   }
   // Tag: the hook's first notes, then home, held.
   const tagAt = (total) * 4;
-  play(p.lead.prog, tagAt, [[0, 0.75], [0, 0.25], [4, 1.5], [3, 0.5]], p.lead.octave, p.lead.vel * 0.8, lift);
+  play(p.lead.prog, tagAt, [[0, 1.5], [4, 0.5]], p.lead.octave, p.lead.vel * 0.8, lift);
   for (const m of chordsAt(0, 0, lift)) song.note((p.pad || p.lead).prog, tagAt + 2, 6, m + 12 * ((p.pad || p.lead).octave || 0), 70, 0.2);
   song.note(p.lead.prog, tagAt + 4, 4, pitch(p.tonic + lift, p.mode, 0) + 12 * p.lead.octave, p.lead.vel * 0.85);
   if (p.ending) p.ending(song, tagAt);
@@ -181,113 +200,110 @@ function arrange(p) {
 }
 
 // Drum grooves, as functions of (song, bar, bar in the tune, length of the theme).
-const TRES = "X..x..x.X..x..x.";
-const handDrums = (vel) => (song, b, t) => {
-  pattern(song, "drums", TRES, b, DRUM.loConga, vel);
+/** The march: a low drum on the strong beats, a tabor (snare) in dotted rhythm, rolls into phrases. */
+const march = (vel, low = DRUM.lowTom) => (song, b, t) => {
+  pattern(song, "drums", "X.......X.......", b, low, vel);
+  pattern(song, "drums", "....x..xx...x.xx", b, DRUM.snare, vel * 0.6);
+  if (t % 4 === 3) pattern(song, "drums", "........xxxxxxxX", b, DRUM.snare, vel * 0.75);
+};
+const handDrums = (vel) => (song, b) => {
+  pattern(song, "drums", "X...x...X...x.x.", b, DRUM.loConga, vel);
   pattern(song, "drums", "..x...x...x...x.", b, DRUM.hiBongo, vel * 0.7);
-  pattern(song, "drums", "x.x.x.x.x.x.x.x.", b, DRUM.shaker, vel * 0.45);
+  pattern(song, "drums", "x.x.x.x.x.x.x.x.", b, DRUM.tambourine, vel * 0.35);
 };
-const taikoGroove = (vel) => (song, b, t) => {
-  pattern(song, GM.taiko, "X..x..X...X..x..", b, 38, vel);
-  if (t % 4 === 3) pattern(song, GM.taiko, "........x.x.xxxx", b, 41, vel * 0.8);
+const taiko = (vel) => (song, b, t) => {
+  song.note(GM.taiko, b * 4, 1, 38, vel);
+  song.note(GM.taiko, b * 4 + 2, 1, 38, vel * 0.8);
+  if (t % 4 === 3) for (let i = 0; i < 4; i++) song.note(GM.taiko, b * 4 + 2 + i / 2, 0.5, 41, vel * 0.7);
 };
-const march = (vel) => (song, b, t) => {
-  pattern(song, "drums", "x.xxx.xxx.xxx.xx", b, DRUM.snare, vel * 0.55);
-  pattern(song, "drums", "X.......X.......", b, DRUM.kick, vel);
-  if (t % 8 === 7) pattern(song, "drums", "........xxxxxxxx", b, DRUM.snare, vel * 0.8);
+const kettle = (vel) => (song, b, t) => {
+  song.note(GM.timpani, b * 4, 1, 41, vel);
+  song.note(GM.timpani, b * 4 + 2, 1, 36, vel * 0.75);
+  if (t % 8 === 7) for (let i = 0; i < 8; i++) song.note(GM.timpani, b * 4 + 2 + i / 4, 0.25, 41, vel * (0.5 + i / 14));
 };
-const timpaniPulse = (vel) => (song, b, t) => {
-  song.note(GM.timpani, b * 4, 1, 38, vel);
-  song.note(GM.timpani, b * 4 + 3, 1, 45, vel * 0.7);
-  if (t % 8 === 7) for (let i = 0; i < 8; i++) song.note(GM.timpani, b * 4 + 2 + i / 4, 0.25, 38, vel * (0.5 + i / 14));
-};
-const kit = (vel) => (song, b, t) => {
-  pattern(song, "drums", "X.....x...X.....", b, DRUM.kick, vel);
-  pattern(song, "drums", "....X.......X...", b, DRUM.clap, vel * 0.8);
-  pattern(song, "drums", "x.x.x.x.x.x.x.x.", b, DRUM.hat, vel * 0.45);
-};
-const crashOn = (bars) => (song, b, t) => { if (bars.includes(t)) song.note("drums", b * 4, 2, DRUM.crash, 85); };
+const crashOn = (bars) => (song, b, t) => { if (bars.includes(t)) song.note("drums", b * 4, 2, DRUM.crash, 70); };
 const all = (...fs) => (...a) => fs.forEach((f) => f(...a));
 
 const PIECES = {
-  // The theme in full: shakuhachi over a taiko groove, strings, horns for the lift.
+  // The march in full: pan pipes over harp and dulcimer, war horns for the lift.
   title: {
-    seed: 1, tonic: 62, mode: "aeolian", harmony: "peace", bpm: 92, lift: true,
-    lead: { prog: GM.shakuhachi, octave: 0, vel: 100 }, answer: { prog: GM.horn, octave: 0, vel: 105 },
-    counter: { prog: GM.strings, octave: 1, vel: 70 },
-    pad: { prog: GM.slowStrings, octave: 0, vel: 58 }, bass: { prog: GM.contrabass, vel: 88 },
-    ostinato: { prog: GM.pizz, steps: "x.x.x.x5x.x.x.x5", octave: 0, vel: 70 },
-    drums: all(taikoGroove(96), handDrums(70), crashOn([16])),
-    mix: [[GM.shakuhachi, 0.95, 0], [GM.horn, 0.9, -0.1], [GM.strings, 0.7, 0.3], [GM.slowStrings, 0.7, -0.2], [GM.contrabass, 0.85, 0], [GM.pizz, 0.6, 0.35], [GM.taiko, 0.85, 0], ["drums", 0.7, 0]],
+    seed: 1, tonic: 60, mode: "ionian", harmony: "peace", bpm: 124, lift: true,
+    lead: { prog: GM.panFlute, octave: 1, vel: 104 }, answer: { prog: GM.horn, octave: 0, vel: 108 },
+    counter: { prog: GM.shanai, octave: 1, vel: 70 },
+    pad: { prog: GM.choir, octave: 0, vel: 48 }, bass: { prog: GM.contrabass, vel: 92 },
+    chuck: { prog: GM.harp, octave: 0, vel: 74 },
+    ostinato: { prog: GM.dulcimer, steps: "x.x.x.x.x.x.x.x.", octave: 1, vel: 56 },
+    drums: all(march(96), taiko(84), crashOn([16])),
+    mix: [[GM.panFlute, 0.95, 0], [GM.horn, 0.9, -0.1], [GM.shanai, 0.6, 0.3], [GM.choir, 0.55, 0], [GM.contrabass, 0.85, 0], [GM.harp, 0.75, -0.3], [GM.dulcimer, 0.55, 0.35], [GM.taiko, 0.8, 0], ["drums", 0.75, 0]],
   },
   ancient_peace: {
-    seed: 2, tonic: 64, mode: "dorian", harmony: "peace", bpm: 84,
-    lead: { prog: GM.shakuhachi, octave: 0, vel: 96 }, answer: { prog: GM.panFlute, octave: 0, vel: 96 },
-    pad: { prog: GM.warmPad, octave: -1, vel: 50 }, bass: { prog: GM.contrabass, vel: 70 },
-    ostinato: { prog: GM.harp, steps: "X.x.x5x.X.x.x5x.", octave: 0, vel: 72 },
+    seed: 2, tonic: 62, mode: "ionian", harmony: "peace", bpm: 112,
+    lead: { prog: GM.panFlute, octave: 1, vel: 100 }, answer: { prog: GM.shakuhachi, octave: 0, vel: 98 },
+    pad: { prog: GM.choir, octave: -1, vel: 44 }, bass: { prog: GM.contrabass, vel: 78 },
+    chuck: { prog: GM.harp, octave: 0, vel: 72 },
+    ostinato: { prog: GM.kalimba, steps: "x...x5..x...x5..", octave: 1, vel: 60 },
     drums: handDrums(80),
-    mix: [[GM.shakuhachi, 0.95, 0], [GM.panFlute, 0.9, 0.1], [GM.warmPad, 0.55, 0], [GM.contrabass, 0.75, 0], [GM.harp, 0.75, -0.3], ["drums", 0.65, 0]],
+    mix: [[GM.panFlute, 0.95, 0], [GM.shakuhachi, 0.9, 0.1], [GM.choir, 0.5, 0], [GM.contrabass, 0.75, 0], [GM.harp, 0.75, -0.3], [GM.kalimba, 0.6, 0.3], ["drums", 0.65, 0]],
   },
   ancient_war: {
-    seed: 3, tonic: 62, mode: "phrygianDominant", harmony: "war", bpm: 104, lift: true,
-    lead: { prog: GM.horn, octave: -1, vel: 108 }, answer: { prog: GM.brass, octave: 0, vel: 108 },
-    counter: { prog: GM.strings, octave: 1, vel: 76 },
-    pad: { prog: GM.choir, octave: 0, vel: 56 }, bass: { prog: GM.contrabass, vel: 96 },
-    ostinato: { prog: GM.cello, steps: "X.xxX.x.X.xxX.x5", octave: -1, vel: 82 },
-    drums: all(taikoGroove(112), handDrums(80), crashOn([0, 16])),
-    mix: [[GM.horn, 0.95, 0], [GM.brass, 0.9, 0], [GM.strings, 0.7, 0.3], [GM.choir, 0.6, 0], [GM.contrabass, 0.85, 0], [GM.cello, 0.75, -0.3], [GM.taiko, 0.95, 0], ["drums", 0.7, 0]],
+    seed: 3, tonic: 62, mode: "aeolian", harmony: "war", bpm: 132, lift: true,
+    lead: { prog: GM.shanai, octave: 0, vel: 104 }, answer: { prog: GM.horn, octave: 0, vel: 112 },
+    counter: { prog: GM.choir, octave: 1, vel: 70 },
+    bass: { prog: GM.contrabass, vel: 98 }, chuck: { prog: GM.harp, octave: -1, vel: 78 },
+    drums: all(march(104), taiko(108), crashOn([0, 16])),
+    mix: [[GM.shanai, 0.9, 0], [GM.horn, 0.95, 0], [GM.choir, 0.6, 0.2], [GM.contrabass, 0.85, 0], [GM.harp, 0.7, -0.3], [GM.taiko, 0.95, 0], ["drums", 0.75, 0]],
   },
   middle_peace: {
-    seed: 4, tonic: 67, mode: "dorian", harmony: "peace", bpm: 88,
-    lead: { prog: GM.recorder, octave: 0, vel: 96 }, answer: { prog: GM.oboe, octave: 0, vel: 92 },
-    pad: { prog: GM.strings, octave: -1, vel: 48 }, bass: { prog: GM.acousticBass, vel: 76 },
-    ostinato: { prog: GM.nylon, steps: "X..x..x.X..x..x.", octave: 0, vel: 80 },
-    drums: (song, b) => { pattern(song, "drums", TRES, b, DRUM.loBongo, 72); pattern(song, "drums", "....x.......x...", b, DRUM.tambourine, 50); },
-    mix: [[GM.recorder, 0.9, 0], [GM.oboe, 0.85, 0.1], [GM.strings, 0.55, 0], [GM.acousticBass, 0.75, 0], [GM.nylon, 0.8, -0.3], ["drums", 0.6, 0]],
+    seed: 4, tonic: 65, mode: "ionian", harmony: "peace", bpm: 116,
+    lead: { prog: GM.recorder, octave: 1, vel: 100 }, answer: { prog: GM.fiddle, octave: 0, vel: 96 },
+    pad: { prog: GM.bagpipe, octave: -1, vel: 36 }, bass: { prog: GM.acousticBass, vel: 80 },
+    chuck: { prog: GM.dulcimer, octave: 0, vel: 70 },
+    drums: (song, b, t) => { march(78)(song, b, t); pattern(song, "drums", "..x...x...x...x.", b, DRUM.tambourine, 44); },
+    mix: [[GM.recorder, 0.9, 0], [GM.fiddle, 0.85, 0.15], [GM.bagpipe, 0.4, 0], [GM.acousticBass, 0.75, 0], [GM.dulcimer, 0.75, -0.3], ["drums", 0.65, 0]],
   },
   middle_war: {
-    seed: 5, tonic: 60, mode: "phrygianDominant", harmony: "war", bpm: 112, lift: true,
-    lead: { prog: GM.trumpet, octave: 0, vel: 104 }, answer: { prog: GM.brass, octave: 0, vel: 110 },
-    counter: { prog: GM.horn, octave: 0, vel: 80 },
-    pad: { prog: GM.strings, octave: 0, vel: 60 }, bass: { prog: GM.contrabass, vel: 96 },
-    ostinato: { prog: GM.cello, steps: "X.x.X.x.X.x.X.x5", octave: -1, vel: 84 },
-    drums: all(march(100), timpaniPulse(96), crashOn([0, 16])),
-    mix: [[GM.trumpet, 0.85, 0], [GM.brass, 0.9, 0], [GM.horn, 0.75, -0.2], [GM.strings, 0.7, 0.2], [GM.contrabass, 0.85, 0], [GM.cello, 0.75, -0.3], [GM.timpani, 0.85, 0], ["drums", 0.7, 0]],
+    seed: 5, tonic: 60, mode: "aeolian", harmony: "war", bpm: 132, lift: true,
+    lead: { prog: GM.bagpipe, octave: 0, vel: 100 }, answer: { prog: GM.horn, octave: 0, vel: 110 },
+    counter: { prog: GM.fiddle, octave: 1, vel: 74 },
+    bass: { prog: GM.contrabass, vel: 96 }, chuck: { prog: GM.dulcimer, octave: 0, vel: 74 },
+    drums: all(march(108), kettle(96), crashOn([0, 16])),
+    mix: [[GM.bagpipe, 0.85, 0], [GM.horn, 0.9, 0], [GM.fiddle, 0.7, 0.25], [GM.contrabass, 0.85, 0], [GM.dulcimer, 0.7, -0.3], [GM.timpani, 0.85, 0], ["drums", 0.75, 0]],
   },
   industrial_peace: {
-    seed: 6, tonic: 65, mode: "aeolian", harmony: "peace", bpm: 86,
-    lead: { prog: GM.piano, octave: 0, vel: 92 }, answer: { prog: GM.clarinet, octave: 0, vel: 92 },
-    counter: { prog: GM.cello, octave: 0, vel: 66 },
-    pad: { prog: GM.slowStrings, octave: -1, vel: 54 }, bass: { prog: GM.contrabass, vel: 74 },
-    ostinato: { prog: GM.pizz, steps: "X.x5x.x.X.x5x.x.", octave: 0, vel: 66 },
-    drums: (song, b, t) => { if (t >= 0) song.note(GM.timpani, b * 4, 1, 41, 64); pattern(song, "drums", "x..x..x.x..x..x.", b, DRUM.shaker, 40); },
-    mix: [[GM.piano, 0.9, 0], [GM.clarinet, 0.85, 0.15], [GM.cello, 0.7, -0.2], [GM.slowStrings, 0.65, 0], [GM.contrabass, 0.75, 0], [GM.pizz, 0.6, 0.3], [GM.timpani, 0.6, 0], ["drums", 0.55, 0]],
+    seed: 6, tonic: 63, mode: "ionian", harmony: "peace", bpm: 112,
+    lead: { prog: GM.fiddle, octave: 0, vel: 98 }, answer: { prog: GM.panFlute, octave: 1, vel: 98 },
+    counter: { prog: GM.horn, octave: 0, vel: 66 },
+    pad: { prog: GM.choir, octave: -1, vel: 44 }, bass: { prog: GM.contrabass, vel: 78 },
+    chuck: { prog: GM.harp, octave: 0, vel: 70 },
+    ostinato: { prog: GM.dulcimer, steps: "x.x.x.x.x.x.x.x.", octave: 1, vel: 52 },
+    drums: (song, b, t) => { if (t >= 0) song.note(GM.timpani, b * 4, 1, 39, 62); pattern(song, "drums", "....x.......x...", b, DRUM.snare, 52); },
+    mix: [[GM.fiddle, 0.9, 0], [GM.panFlute, 0.9, 0.1], [GM.horn, 0.7, -0.2], [GM.choir, 0.5, 0], [GM.contrabass, 0.75, 0], [GM.harp, 0.7, -0.3], [GM.dulcimer, 0.55, 0.35], [GM.timpani, 0.6, 0], ["drums", 0.6, 0]],
   },
   industrial_war: {
-    seed: 7, tonic: 60, mode: "phrygianDominant", harmony: "war", bpm: 120, lift: true,
-    lead: { prog: GM.brass, octave: 0, vel: 110 }, answer: { prog: GM.trumpet, octave: 0, vel: 112 },
-    counter: { prog: GM.horn, octave: 0, vel: 84 },
-    pad: { prog: GM.strings, octave: 0, vel: 64 }, bass: { prog: GM.tuba || 58, vel: 96 },
-    ostinato: { prog: GM.strings, steps: "XxxxXxxxXxxxXxx5", octave: -1, vel: 74 },
-    drums: all(march(108), timpaniPulse(104), crashOn([0, 8, 16])),
-    mix: [[GM.brass, 0.95, 0], [GM.trumpet, 0.85, 0.1], [GM.horn, 0.75, -0.2], [GM.strings, 0.75, 0.2], [58, 0.8, 0], [GM.timpani, 0.9, 0], ["drums", 0.75, 0]],
+    seed: 7, tonic: 58, mode: "aeolian", harmony: "war", bpm: 136, lift: true,
+    lead: { prog: GM.horn, octave: 0, vel: 110 }, answer: { prog: GM.shanai, octave: 1, vel: 104 },
+    counter: { prog: GM.fiddle, octave: 1, vel: 76 },
+    bass: { prog: GM.contrabass, vel: 98 }, chuck: { prog: GM.harp, octave: -1, vel: 80 },
+    drums: all(march(110), kettle(104), crashOn([0, 8, 16])),
+    mix: [[GM.horn, 0.95, 0], [GM.shanai, 0.85, 0.1], [GM.fiddle, 0.7, 0.25], [GM.contrabass, 0.85, 0], [GM.harp, 0.7, -0.3], [GM.timpani, 0.9, 0], ["drums", 0.75, 0]],
   },
   modern_peace: {
-    seed: 8, tonic: 66, mode: "dorian", harmony: "peace", bpm: 92,
-    lead: { prog: GM.shakuhachi, octave: 0, vel: 98 }, answer: { prog: GM.sawLead, octave: 0, vel: 80 },
-    pad: { prog: GM.haloPad, octave: -1, vel: 54 }, bass: { prog: GM.synthBass, vel: 84 },
-    ostinato: { prog: GM.celesta, steps: "x.x5x.x.x.x5x.x.", octave: 1, vel: 58 },
-    drums: kit(82),
-    mix: [[GM.shakuhachi, 0.95, 0], [GM.sawLead, 0.6, 0.1], [GM.haloPad, 0.6, 0], [GM.synthBass, 0.8, 0], [GM.celesta, 0.55, 0.35], ["drums", 0.65, 0]],
+    seed: 8, tonic: 67, mode: "ionian", harmony: "peace", bpm: 116,
+    lead: { prog: GM.panFlute, octave: 0, vel: 100 }, answer: { prog: GM.sitar, octave: 0, vel: 92 },
+    pad: { prog: GM.choir, octave: -1, vel: 44 }, bass: { prog: GM.contrabass, vel: 80 },
+    chuck: { prog: GM.koto, octave: 0, vel: 70 },
+    ostinato: { prog: GM.kalimba, steps: "x.x5x.x.x.x5x.x.", octave: 1, vel: 58 },
+    drums: all(handDrums(74), taiko(70)),
+    mix: [[GM.panFlute, 0.95, 0], [GM.sitar, 0.8, 0.1], [GM.choir, 0.5, 0], [GM.contrabass, 0.75, 0], [GM.koto, 0.75, -0.3], [GM.kalimba, 0.6, 0.35], [GM.taiko, 0.7, 0], ["drums", 0.6, 0]],
   },
   modern_war: {
-    seed: 9, tonic: 59, mode: "phrygianDominant", harmony: "war", bpm: 126, lift: true,
-    lead: { prog: GM.sawLead, octave: 0, vel: 96 }, answer: { prog: GM.synthBrass, octave: 0, vel: 104 },
-    counter: { prog: GM.strings, octave: 1, vel: 72 },
-    pad: { prog: GM.warmPad, octave: -1, vel: 56 }, bass: { prog: GM.synthBass, vel: 100 },
-    ostinato: { prog: GM.synthBass, steps: "XxxxXxxxXxxxXx5x", octave: 0, vel: 80 },
-    drums: all(kit(100), taikoGroove(96), crashOn([0, 16])),
-    mix: [[GM.sawLead, 0.75, 0], [GM.synthBrass, 0.85, 0], [GM.strings, 0.65, 0.3], [GM.warmPad, 0.55, 0], [GM.synthBass, 0.85, 0], [GM.taiko, 0.8, 0], ["drums", 0.75, 0]],
+    seed: 9, tonic: 59, mode: "aeolian", harmony: "war", bpm: 140, lift: true,
+    lead: { prog: GM.shanai, octave: 0, vel: 106 }, answer: { prog: GM.horn, octave: 0, vel: 112 },
+    counter: { prog: GM.sitar, octave: 1, vel: 76 },
+    bass: { prog: GM.contrabass, vel: 100 }, chuck: { prog: GM.koto, octave: 0, vel: 78 },
+    ostinato: { prog: GM.kalimba, steps: "XxxxXxxxXxxxXx5x", octave: 1, vel: 60 },
+    drums: all(march(110), taiko(112), crashOn([0, 16])),
+    mix: [[GM.shanai, 0.9, 0], [GM.horn, 0.95, 0], [GM.sitar, 0.7, 0.25], [GM.contrabass, 0.85, 0], [GM.koto, 0.7, -0.3], [GM.kalimba, 0.6, 0.35], [GM.taiko, 0.95, 0], ["drums", 0.75, 0]],
   },
 };
 
