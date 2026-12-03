@@ -37,7 +37,7 @@ pub const VERSION: u32 = 1;
 /// older than the game has seen, so players on the website and on older desktop builds cannot mix
 /// two sets of rules in one game. New save fields need no bump: a build refuses a save holding
 /// fields it does not know (see [`SaveGame::parse`]).
-pub const RULES: u32 = 3;
+pub const RULES: u32 = 4;
 
 /// Why a game from a newer build cannot be played here.
 pub const NEEDS_UPDATE: &str = "This game was last played with a newer version of Bevy Civ. Update the game to keep playing it: on the web, close every tab of the game and open it again; on the desktop, download the latest release.";
@@ -366,6 +366,7 @@ pub fn restore_world(
         cells: HashSet::new(),
         water: HashSet::new(),
         terrain: Default::default(),
+        waters: Default::default(),
         min: Vec2::splat(f32::MAX),
         max: Vec2::splat(f32::MIN),
     };
@@ -380,6 +381,10 @@ pub fn restore_world(
         }
         commands.spawn(tile.clone());
     }
+    // Coast, sea, ocean and lakes, from where the land lies (not saved: derived from the map).
+    let land: HashSet<Hex> = map.cells.difference(&map.water).copied().collect();
+    map.waters = bevy_civ::terrain::classify_water(&map.water, &land);
+    let lakes: HashSet<Hex> = map.waters.iter().filter(|(_, k)| **k == bevy_civ::terrain::WaterKind::Lake).map(|(h, _)| *h).collect();
     for saved in &game.cities {
         let c = &saved.city;
         let entity = spawn_city(&mut commands, c.position, c.name.clone(), c.population, c.owner, c.is_capital);
@@ -438,7 +443,7 @@ pub fn restore_world(
     commands.insert_resource(game.history.clone());
     commands.insert_resource(game.culture.clone());
     commands.insert_resource(game.golden.clone());
-    commands.insert_resource(game.rivers.clone());
+    commands.insert_resource(Rivers { lakes, ..game.rivers.clone() });
     commands.insert_resource(game.religions.clone());
     commands.insert_resource(game.villages.clone());
     let mut log = GameLog {

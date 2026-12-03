@@ -12,8 +12,9 @@ use crate::terrain::{Improvement, Resource, ResourceKind, Terrain};
 /// Food, shields and gold.
 pub type Yield = (u32, u32, u32);
 
-/// Civilization III's irrigation: a farm needs fresh water - a river on or beside the tile, or the
-/// sea, a lake, a city or another farm beside it - until Electricity carries water anywhere.
+/// Civilization III's irrigation: a farm needs fresh water - a river on or beside the tile, or a
+/// lake, a city or another farm beside it (not the salt sea) - until Electricity carries water
+/// anywhere.
 /// `river` and `source` say what is at a tile.
 pub fn irrigable(at: hexx::Hex, river: impl Fn(hexx::Hex) -> bool, source: impl Fn(hexx::Hex) -> bool, electricity: bool) -> bool {
     electricity || river(at) || at.all_neighbors().into_iter().any(|n| river(n) || source(n))
@@ -83,11 +84,18 @@ pub fn bonus_shield(at: Hex) -> bool {
     h.rem_euclid(4) == 0
 }
 
-/// [`tile_yield`] for the tile at `at` (with grassland's shield where it has one).
-pub fn tile_yield_at(at: Hex, terrain: Terrain, improvements: &[Improvement], resource: Option<Resource>, river: bool) -> Yield {
+/// [`tile_yield`] for the tile at `at`: with grassland's shield where it has one, and water by its
+/// kind (coast 1/0/2, sea 1/0/1, ocean 0/0/0, lake 2/0/2; resources and works on top).
+pub fn tile_yield_at(at: Hex, terrain: Terrain, water: Option<crate::terrain::WaterKind>, improvements: &[Improvement], resource: Option<Resource>, river: bool) -> Yield {
     let mut y = tile_yield(terrain, improvements, resource, river);
     if terrain == Terrain::Grassland && bonus_shield(at) {
         y.1 += 1;
+    }
+    if let (Terrain::Water, Some(kind)) = (terrain, water) {
+        // `tile_yield` counts water as coast; the other kinds differ from it.
+        let (coast, this) = (crate::terrain::WaterKind::Coast.yields(), kind.yields());
+        y.0 = (y.0 + this.0).saturating_sub(coast.0);
+        y.2 = (y.2 + this.2).saturating_sub(coast.2);
     }
     y
 }
@@ -239,8 +247,13 @@ mod tests {
         let with = grass.iter().filter(|h| bonus_shield(**h)).count() as f32 / grass.len() as f32;
         assert!((0.18..0.32).contains(&with), "{with}");
         let at = *grass.iter().find(|h| bonus_shield(**h)).unwrap();
-        assert_eq!(tile_yield_at(at, Terrain::Grassland, &[], None, false), (2, 1, 0));
-        assert_eq!(tile_yield_at(at, Terrain::Plains, &[], None, false), (1, 1, 0));
+        assert_eq!(tile_yield_at(at, Terrain::Grassland, None, &[], None, false), (2, 1, 0));
+        assert_eq!(tile_yield_at(at, Terrain::Plains, None, &[], None, false), (1, 1, 0));
+        // Water by its kind, fish on top.
+        use crate::terrain::WaterKind::*;
+        let water = |k, r| tile_yield_at(Hex::ZERO, Terrain::Water, Some(k), &[], r, false);
+        assert_eq!((water(Coast, None), water(Sea, None), water(Ocean, None), water(Lake, None)), ((1, 0, 2), (1, 0, 1), (0, 0, 0), (2, 0, 2)));
+        assert_eq!(water(Sea, Some(Resource::Fish)), (3, 0, 1));
     }
 
     use super::*;
@@ -252,7 +265,7 @@ mod tests {
         let source = |h: Hex| h == Hex::new(-5, 0);
         assert!(irrigable(Hex::new(5, 0), river, source, false), "on a river");
         assert!(irrigable(Hex::new(4, 0), river, source, false), "beside a river");
-        assert!(irrigable(Hex::new(-4, 0), river, source, false), "beside the sea, a city or a farm");
+        assert!(irrigable(Hex::new(-4, 0), river, source, false), "beside a lake, a city or a farm");
         assert!(!irrigable(Hex::ZERO, river, source, false), "dry land");
         assert!(irrigable(Hex::ZERO, river, source, true), "Electricity brings water anywhere");
         // Tundra, jungle and marsh feed a little and cannot be farmed; jungle and marsh can be cleared.

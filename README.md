@@ -301,6 +301,12 @@ Battles follow the rules of Civilization III:
 - **Warships** (Galley, Frigate, Ironclad, Destroyer, Battleship) are built in coastal cities. They
   sail on water and into your own cities, can attack units at sea or on the shore, and cannot take
   cities. Troops aboard a ship are defenceless at sea, cannot attack from it, and go down with it.
+- **Waters** (Civilization III): coast beside land (1 food, 2 trade), sea a tile further out (1
+  food, 1 trade), ocean beyond (nothing until a harbour or fish), and lakes, small waters shut in by
+  land (2 food, 2 trade; fresh water for farms, and a city beside one grows past 6 without an
+  Aqueduct). Ships keep to the coast until their people know Astronomy (the sea) and Navigation
+  or Magnetism (the open ocean); galleys never leave the coast. The map shades the sea and the
+  ocean deeper, and the tile's description names the water.
 - **Aircraft** (Fighter, Bomber) fly over anything but must stay within eight tiles of one of your
   cities. They attack like other units and cannot take cities.
 - Only land armies hold and capture cities.
@@ -573,7 +579,7 @@ working directory.
   more with nobody unhappy and at least half its people happy celebrates its ruler: under
   Despotism its tiles escape the penalty, under Monarchy or Communism they earn a republic's extra
   trade (luxury is the way to it). As in Civilization III a farm needs fresh water - a river on or
-  beside the tile, or the sea, a lake, a city or another farm beside it - until Electricity brings
+  beside the tile, or a lake, a city or another farm beside it (not the salt sea) - until Electricity brings
   water anywhere; tundra, jungle and marsh cannot be farmed, but a worker clears jungle and marsh
   into grassland (T), as it clears forest, desert and hills into plains. Jungle costs three moves and
   marsh two, and both give cover (+25% and +20% defence). As in Civilization III, flood plains
