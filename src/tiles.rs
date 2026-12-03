@@ -32,9 +32,8 @@ pub fn tile_yield(terrain: Terrain, improvements: &[Improvement], resource: Opti
         Terrain::Grassland => (2, 0, 0),
         Terrain::Plains => (1, 1, 0),
         Terrain::Desert => (0, 1, 0),
-        // GRIND (Civ III mode): Civ III Hills yield 1 food and 1 shield (https://civilization.fandom.com/wiki/Terrain_(Civ3)).
-        Terrain::Hills if crate::unit::civ3_mode() => (1, 1, 0),
-        Terrain::Hills => (1, 0, 0),
+        // Civilization III: hills 1 food and 1 shield (https://civilization.fandom.com/wiki/List_of_terrains_in_Civ3).
+        Terrain::Hills => (1, 1, 0),
         Terrain::Mountain => (0, 1, 0),
         Terrain::Forest => (1, 2, 0),
         Terrain::Tundra | Terrain::Jungle | Terrain::Marsh => (1, 0, 0),
@@ -237,7 +236,7 @@ mod tests {
     fn improvements_resources_and_rivers_add_to_the_land() {
         assert_eq!(tile_yield(Terrain::Grassland, &[], None, false), (2, 0, 0));
         assert_eq!(tile_yield(Terrain::Grassland, &[Improvement::Farm, Improvement::Road], None, true), (3, 0, 2));
-        assert_eq!(tile_yield(Terrain::Hills, &[Improvement::Mine], None, false), (1, 2, 0));
+        assert_eq!(tile_yield(Terrain::Hills, &[Improvement::Mine], None, false), (1, 3, 0));
         assert_eq!(tile_yield(Terrain::Plains, &[Improvement::Farm, Improvement::Pollution], None, false), (0, 0, 0));
         assert_eq!(tile_yield(Terrain::Water, &[], Some(Resource::Fish), false), (3, 0, 2));
         assert_eq!(centre_yield((2, 0, 0)), (3, 2, 1));

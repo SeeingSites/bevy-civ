@@ -119,7 +119,9 @@ pub fn terrain_cost(terrain: Terrain) -> Option<u32> {
         Terrain::Hills => Some(2),
         Terrain::Mountain => Some(3),
         Terrain::Tundra => Some(1),
-        Terrain::Jungle | Terrain::Marsh => Some(2),
+        // Civilization III: jungle 3, marsh 2 (https://civilization.fandom.com/wiki/List_of_terrains_in_Civ3).
+        Terrain::Jungle => Some(3),
+        Terrain::Marsh => Some(2),
     }
 }
 
@@ -136,7 +138,9 @@ pub enum Travel<'a> {
     Coast(&'a std::collections::HashSet<Hex>),
     /// An aircraft: anywhere on the map.
     Air,
-    /// On wheels (chariots, siege guns): like on foot, but forest and mountains only along a road;
+    /// On wheels (chariots, siege guns): like on foot, but mountains and jungle only along a road
+    /// (Civilization III: "they can't travel into any Mountain or Jungle squares unless they're
+    /// moving on a road");
     /// `boats` lets it cross water too.
     Wheels { boats: bool },
 }
@@ -211,7 +215,7 @@ pub fn find_route_on(start: Hex, end: Hex, tile_map: &HashMap<Hex, Terrain>, roa
                 (inshore || ports.contains(&to) || to == end).then_some(SCALE)
             }
             Travel::Air => Some(SCALE),
-            Travel::Wheels { .. } if matches!(terrain, Terrain::Forest | Terrain::Mountain) => None,
+            Travel::Wheels { .. } if matches!(terrain, Terrain::Mountain | Terrain::Jungle) => None,
             Travel::Wheels { boats } => {
                 if terrain == Terrain::Water {
                     if boats { Some(3 * SCALE) } else { (to == end).then_some(SCALE) }
@@ -410,10 +414,10 @@ mod tests {
     }
 
     #[test]
-    fn wheels_keep_to_open_ground_or_the_road() {
-        // A forest wall at x = 2 except for a road at (2, 0).
+    fn wheels_keep_out_of_mountains_and_jungle_but_for_a_road() {
+        // A wall of jungle and mountains at x = 2 except for a road at (2, 0).
         let tiles: Vec<(Hex, Terrain)> = (-1..=4)
-            .flat_map(|q| (-3..=3).map(move |r| (Hex::new(q, r), if q == 2 { Terrain::Forest } else { Terrain::Plains })))
+            .flat_map(|q| (-3..=3).map(move |r| (Hex::new(q, r), if q == 2 { if r % 2 == 0 { Terrain::Jungle } else { Terrain::Mountain } } else { Terrain::Plains })))
             .collect();
         let none = HashMap::new();
         assert!(find_route(Hex::new(0, 1), Hex::new(4, 1), tiles.iter().copied(), &none, land_travel(true, false)).is_none());
@@ -421,5 +425,9 @@ mod tests {
         let road: HashMap<Hex, Road> = [Hex::new(1, 0), Hex::new(2, 0), Hex::new(3, 0)].into_iter().map(|h| (h, Road::Road)).collect();
         let route = find_route(Hex::new(0, 1), Hex::new(4, 1), tiles.iter().copied(), &road, land_travel(true, false)).expect("along the road");
         assert!(route.contains(&Hex::new(2, 0)));
+        // Forest slows wheels but does not stop them; jungle costs three moves on foot.
+        let forest: Vec<(Hex, Terrain)> = tiles.iter().map(|(h, t)| (*h, if *t == Terrain::Plains { *t } else { Terrain::Forest })).collect();
+        assert!(find_route(Hex::new(0, 1), Hex::new(4, 1), forest.iter().copied(), &none, land_travel(true, false)).is_some());
+        assert_eq!((terrain_cost(Terrain::Jungle), terrain_cost(Terrain::Marsh), terrain_cost(Terrain::Mountain)), (Some(3), Some(2), Some(3)));
     }
 }

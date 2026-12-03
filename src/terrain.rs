@@ -118,8 +118,6 @@ impl Terrain {
         }
     }
 
-    pub fn food(&self) -> u32 { match self { Terrain::Grassland => 2, Terrain::Plains | Terrain::Forest | Terrain::Tundra | Terrain::Jungle | Terrain::Marsh => 1, _ => 0 } }
-    pub fn production(&self) -> u32 { match self { Terrain::Hills => 2, Terrain::Mountain => 1, Terrain::Forest => 1, Terrain::Plains => 1, _ => 0 } }
 
     /// Land that can be farmed (given fresh water: see `tiles::irrigable`).
     pub fn farmland(&self) -> bool {
@@ -272,14 +270,6 @@ impl Resource {
 }
 
 impl HexTile {
-    pub fn total_food(&self) -> u32 {
-        self.terrain.food() + self.improvements.iter().map(|i| i.food_bonus()).sum::<u32>()
-    }
-
-    pub fn total_production(&self) -> u32 {
-        self.terrain.production() + self.improvements.iter().map(|i| i.production_bonus()).sum::<u32>()
-    }
-
     /// A road or a railroad (a railroad is built over a road and works as one too).
     pub fn has_road(&self) -> bool {
         self.improvements.contains(&Improvement::Road) || self.has_railroad()

@@ -34,7 +34,7 @@ teemo.dev's Civ III notes).
   instead of warlike leaders attacking at any odds; attackers with moves left fall back to the tile
   they came from; fighters never attack land units and use Civ III ranges; governments chosen by
   economy (Democracy, Republic, Communism, Monarchy), as Civ III's AI does.
-- **Other**: Hills 1 food 1 shield; Factory needs Iron only; spaceship parts need no Factory; the Apollo
+- **Other**: Factory needs Iron only; spaceship parts need no Factory; the Apollo
   Program is a small wonder (500 shields) every people may build; Civ III starts with a Worker beside
   the founded capital.
 
