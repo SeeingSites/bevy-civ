@@ -134,6 +134,13 @@ pub fn refresh_map(
             continue;
         }
         let tint = if fog.visible.contains(&hex) { Color::WHITE } else { DIM };
+        // Coast as drawn, the sea a shade deeper, the ocean deeper still, lakes greener.
+        let tint = match map.waters.get(&hex) {
+            Some(bevy_civ::terrain::WaterKind::Sea) => tint.mix(&Color::srgb(0.55, 0.62, 0.8), 0.35),
+            Some(bevy_civ::terrain::WaterKind::Ocean) => tint.mix(&Color::srgb(0.3, 0.38, 0.62), 0.45),
+            Some(bevy_civ::terrain::WaterKind::Lake) => tint.mix(&Color::srgb(0.7, 0.95, 0.85), 0.3),
+            _ => tint,
+        };
         let column = if tile.terrain == Terrain::Water { (clock.1 + variant(hex)) % 8 } else { variant(hex) % 4 };
         *sprite = Sprite {
             image: art.terrain.clone(),
@@ -286,7 +293,7 @@ pub fn show_city_area(
     for (hex, _) in supplies.territory.iter().filter(|(_, (o, home))| *o == PLAYER && *home == city.position) {
         let Some(tile) = tiles.iter().find(|t| t.coord == *hex) else { continue };
         let resource = tile.resource.filter(|r| r.reveal_tech().is_none_or(|t| tech.researched.contains(&t)));
-        let mut y = bevy_civ::tiles::tile_yield_at(*hex, tile.terrain, &tile.improvements, resource, rivers.tiles.contains(hex));
+        let mut y = bevy_civ::tiles::tile_yield_at(*hex, tile.terrain, map.waters.get(hex).copied(), &tile.improvements, resource, rivers.tiles.contains(hex));
         if harbor && tile.terrain == Terrain::Water {
             y.0 += 1;
         }

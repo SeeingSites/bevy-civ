@@ -141,8 +141,9 @@ pub enum Travel<'a> {
     Land,
     /// On foot, boarding a boat to cross water (slowly).
     Amphibious,
-    /// A ship: water, plus the given ports (the owner's coastal cities).
-    Sea(&'a std::collections::HashSet<Hex>),
+    /// A ship: water out to the given reach (see [`sea_reach`]), plus the given ports (the owner's
+    /// coastal cities).
+    Sea(&'a std::collections::HashSet<Hex>, u8),
     /// A ship that must keep in sight of land (a galley): water beside land, plus the ports.
     Coast(&'a std::collections::HashSet<Hex>),
     /// An aircraft: anywhere on the map.
@@ -152,6 +153,19 @@ pub enum Travel<'a> {
     /// moving on a road");
     /// `boats` lets it cross water too.
     Wheels { boats: bool },
+}
+
+/// How far out ships may sail (Civilization III): along the coast at first, the sea with Astronomy,
+/// the open ocean with Navigation or Magnetism. 1 coast, 2 sea, 3 ocean (see `terrain::water_depth`).
+pub fn sea_reach(researched: &std::collections::HashSet<crate::tech::Tech>) -> u8 {
+    use crate::tech::Tech;
+    if researched.contains(&Tech::Navigation) || researched.contains(&Tech::Magnetism) {
+        3
+    } else if researched.contains(&Tech::Astronomy) {
+        2
+    } else {
+        1
+    }
 }
 
 /// How a land unit travels: on foot or on wheels, by boat once its people can sail.
@@ -218,7 +232,16 @@ pub fn find_route_on(start: Hex, end: Hex, tile_map: &HashMap<Hex, Terrain>, roa
             Travel::Land if terrain == Terrain::Water => (to == end).then_some(SCALE),
             Travel::Land => terrain_cost(terrain).map(|c| c * SCALE),
             Travel::Amphibious => if terrain == Terrain::Water { Some(3 * SCALE) } else { terrain_cost(terrain).map(|c| c * SCALE) },
-            Travel::Sea(ports) => (terrain == Terrain::Water || ports.contains(&to) || to == end).then_some(SCALE),
+            Travel::Sea(ports, reach) => {
+                // Out to the owner's reach; a ship already beyond it (from an older game) may
+                // always work its way back in, through water no deeper than where it is.
+                let land = |n: Hex| tile_map.get(&n).is_some_and(|t| *t != Terrain::Water);
+                let open = terrain == Terrain::Water && {
+                    let (depth, here) = (crate::terrain::water_depth(to, land), crate::terrain::water_depth(from, land));
+                    depth <= reach || (here > reach && depth <= here)
+                };
+                (open || ports.contains(&to) || to == end).then_some(SCALE)
+            }
             Travel::Coast(ports) => {
                 let inshore = terrain == Terrain::Water && to.all_neighbors().iter().any(|n| tile_map.get(n).is_some_and(|t| *t != Terrain::Water));
                 (inshore || ports.contains(&to) || to == end).then_some(SCALE)
@@ -303,7 +326,7 @@ mod tests {
         }
         let ports = std::collections::HashSet::new();
         let (from, to) = (Hex::new(-4, 0), Hex::new(4, 0));
-        assert!(find_path_on(from, to, &map, Travel::Sea(&ports)).is_some(), "a galleon crosses open sea");
+        assert!(find_path_on(from, to, &map, Travel::Sea(&ports, 3)).is_some(), "a galleon crosses open sea");
         assert!(find_path_on(from, to, &map, Travel::Coast(&ports)).is_none(), "a galley may not leave the shore");
         assert!(find_path_on(Hex::new(-5, 2), Hex::new(-4, 1), &map, Travel::Coast(&ports)).is_some(), "but sails along it");
     }
@@ -414,12 +437,12 @@ mod tests {
         let port = Hex::new(1, 0);
         let ports: HashSet<Hex> = [port].into();
         // From port out to sea.
-        assert!(find_path(port, Hex::new(4, 0), strait().into_iter(), Travel::Sea(&ports)).is_some());
+        assert!(find_path(port, Hex::new(4, 0), strait().into_iter(), Travel::Sea(&ports, 3)).is_some());
         // The far shore can be targeted (to bombard it) but not sailed across.
-        assert!(find_path(port, Hex::new(5, 0), strait().into_iter(), Travel::Sea(&ports)).is_some());
-        assert!(find_path(port, Hex::new(6, 0), strait().into_iter(), Travel::Sea(&ports)).is_none());
+        assert!(find_path(port, Hex::new(5, 0), strait().into_iter(), Travel::Sea(&ports, 3)).is_some());
+        assert!(find_path(port, Hex::new(6, 0), strait().into_iter(), Travel::Sea(&ports, 3)).is_none());
         // Inland tiles behind the port are out of reach.
-        assert!(find_path(Hex::new(3, 0), Hex::new(0, 0), strait().into_iter(), Travel::Sea(&HashSet::new())).is_none());
+        assert!(find_path(Hex::new(3, 0), Hex::new(0, 0), strait().into_iter(), Travel::Sea(&HashSet::new(), 3)).is_none());
     }
 
     #[test]
@@ -441,6 +464,27 @@ mod tests {
         assert_eq!((terrain_cost(Terrain::FloodPlain), terrain_cost(Terrain::Volcano)), (Some(1), Some(3)));
         let volcanoes: Vec<(Hex, Terrain)> = tiles.iter().map(|(h, t)| (*h, if *t == Terrain::Plains { *t } else { Terrain::Volcano })).collect();
         assert!(find_route(Hex::new(0, 1), Hex::new(4, 1), volcanoes.iter().copied(), &none, land_travel(true, false)).is_none());
+    }
+
+    #[test]
+    fn ships_keep_to_the_waters_their_people_can_sail() {
+        // Two coasts eight tiles apart across open water.
+        let tiles: Vec<(Hex, Terrain)> = (-1..=9)
+            .flat_map(|q| (-6..=6).map(move |r| (Hex::new(q, r), if q <= 0 || q >= 8 { Terrain::Plains } else { Terrain::Water })))
+            .collect();
+        let none = HashSet::new();
+        let (from, to) = (Hex::new(1, 0), Hex::new(7, 0));
+        // Along the coast only, the far side cannot be reached; with Navigation it can.
+        assert!(find_path(from, to, tiles.iter().copied(), Travel::Sea(&none, 1)).is_none());
+        assert!(find_path(from, to, tiles.iter().copied(), Travel::Sea(&none, 3)).is_some());
+        // A ship already out at sea beyond its reach may still come back in to the coast.
+        assert!(find_path(Hex::new(4, 0), from, tiles.iter().copied(), Travel::Sea(&none, 1)).is_some());
+        let mut known = std::collections::HashSet::new();
+        assert_eq!(sea_reach(&known), 1);
+        known.insert(crate::tech::Tech::Astronomy);
+        assert_eq!(sea_reach(&known), 2);
+        known.insert(crate::tech::Tech::Magnetism);
+        assert_eq!(sea_reach(&known), 3);
     }
 
     #[test]

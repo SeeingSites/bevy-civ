@@ -382,6 +382,7 @@ pub fn process_ai_turn(
     let city_set: std::collections::HashSet<Hex> = city_positions.iter().map(|(p, _)| *p).collect();
     let river_roads: std::collections::HashSet<Hex> = all_roads.keys().copied().filter(|h| ground_at(*h).river).collect();
     let bridgeless = crate::pathfinding::without_bridges(&all_roads, &river_roads, &city_set);
+    let reaches: HashMap<u32, u8> = civs.players.iter().map(|c| (c.id, crate::pathfinding::sea_reach(&c.tech.researched))).collect();
     let engineers: std::collections::HashSet<u32> = civs.players.iter().filter(|c| c.tech.researched.contains(&Tech::Engineering)).map(|c| c.id).collect();
     let terrain_at: HashMap<Hex, Terrain> = land.iter().copied().collect();
     let polluted: std::collections::HashSet<Hex> = tiles.iter().filter(|t| t.is_polluted()).map(|t| t.coord).collect();
@@ -690,7 +691,7 @@ pub fn process_ai_turn(
                 .min_by_key(|(pos, _, _)| here.distance_to(*pos))
                 .map(|(pos, _, _)| *pos);
             let base = if flying { airfields.iter().copied().min_by_key(|p| here.distance_to(*p)) } else { ports.iter().copied().min_by_key(|p| here.distance_to(*p)) };
-            let travel = if flying { Travel::Air } else if unit.unit_type.coastal() { Travel::Coast(&ports) } else { Travel::Sea(&ports) };
+            let travel = if flying { Travel::Air } else if unit.unit_type.coastal() { Travel::Coast(&ports) } else { Travel::Sea(&ports, reaches.get(&owner).copied().unwrap_or(1)) };
             let Some(target) = prey.or(base.filter(|b| flying && *b != here)) else { continue };
             if let Some(path) = find_path_on(here, target, &terrain_at, travel) {
                 for next in path.into_iter().skip(1) {
@@ -889,7 +890,7 @@ pub fn process_ai_turn(
         unit.movement_left -= 1;
     }
 
-    sail_ferries(units, &requests, &land, (&land_set, &water_set), &continent, city_positions, &occupied, ferries, &humans);
+    sail_ferries(units, &requests, &land, (&land_set, &water_set), &continent, city_positions, &occupied, ferries, (&humans, &reaches));
     attacks
 }
 
@@ -905,7 +906,7 @@ fn sail_ferries(
     city_positions: &[(Hex, u32)],
     occupied: &HashMap<Hex, (u32, f32)>,
     ferries: &mut Ferries,
-    humans: &HashSet<u32>,
+    (humans, reaches): (&HashSet<u32>, &HashMap<u32, u8>),
 ) {
     let berths: Vec<Berth> = units.iter().map(|(e, u)| Berth::of(e, &u)).collect();
     let mut waiting: HashMap<(Hex, u32), Vec<(Entity, Hex)>> = HashMap::new();
@@ -959,7 +960,7 @@ fn sail_ferries(
                 .map(|((p, _), _)| *p);
             let home = ports.iter().copied().filter(|p| p.all_neighbors().iter().any(|n| water.contains(n))).min_by_key(|p| (here.distance_to(*p), p.x, p.y));
             if let Some(dest) = pickup.or(home).filter(|d| *d != here) {
-                sail(units, ship, dest, (land, water), &ports, occupied, &[]);
+                sail(units, ship, dest, (land, water), (&ports, reaches), occupied, &[]);
             }
             continue;
         }
@@ -985,7 +986,7 @@ fn sail_ferries(
         if !landing_ok(here) {
             let water_by_beach = beach.all_neighbors().into_iter().filter(|n| water.contains(n)).min_by_key(|n| (here.distance_to(*n), n.x, n.y));
             if let Some(dest) = water_by_beach {
-                sail(units, ship, dest, (land, water), &ports, occupied, &cargo);
+                sail(units, ship, dest, (land, water), (&ports, reaches), occupied, &cargo);
             }
         }
         let Ok((_, unit)) = units.get(ship) else { continue };
@@ -1012,13 +1013,13 @@ fn sail(
     ship: Entity,
     dest: Hex,
     (land, water): (&[(Hex, Terrain)], &HashSet<Hex>),
-    ports: &HashSet<Hex>,
+    (ports, reaches): (&HashSet<Hex>, &HashMap<u32, u8>),
     occupied: &HashMap<Hex, (u32, f32)>,
     cargo: &[Entity],
 ) {
     let Ok((_, mut unit)) = units.get_mut(ship) else { return };
     let owner = unit.owner;
-    let travel = if unit.unit_type.coastal() { Travel::Coast(ports) } else { Travel::Sea(ports) };
+    let travel = if unit.unit_type.coastal() { Travel::Coast(ports) } else { Travel::Sea(ports, reaches.get(&owner).copied().unwrap_or(1)) };
     let Some(path) = find_path(unit.position, dest, land.iter().copied(), travel) else { return };
     for next in path.into_iter().skip(1) {
         if !unit.can_move() || occupied.get(&next).is_some_and(|(o, _)| *o != owner) || !(water.contains(&next) || ports.contains(&next)) {

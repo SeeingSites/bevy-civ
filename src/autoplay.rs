@@ -224,11 +224,11 @@ fn troubles(world: &mut World) {
     }
     {
         // Growth: how many cities are held at the size their water supply allows.
-        let rivers = world.resource::<crate::Rivers>().tiles.clone();
+        let rivers = world.resource::<crate::Rivers>().clone();
         let mut q = world.query::<(&bevy_civ::city::City, &CityBuildings)>();
         let (mut capped, mut total, mut people) = (0, 0, 0);
         for (city, built) in q.iter(world) {
-            let fresh = rivers.contains(&city.position) || city.position.all_neighbors().iter().any(|n| rivers.contains(n));
+            let fresh = rivers.fresh(city.position);
             total += 1;
             people += city.population;
             capped += usize::from(city.population >= Building::size_limit(&built.buildings, fresh));
@@ -246,7 +246,10 @@ fn troubles(world: &mut World) {
         let (flood, volcano) = (count(Terrain::FloodPlain), count(Terrain::Volcano));
         let mut q = world.query::<&HexTile>();
         let shields = q.iter(world).filter(|h| h.terrain == Terrain::Grassland && bevy_civ::tiles::bonus_shield(h.coord)).count();
-        println!("--- terrain: {flood} flood plains, {volcano} volcanoes, {shields} grassland with a shield");
+        let map = world.resource::<crate::MapData>();
+        let kind = |k: bevy_civ::terrain::WaterKind| map.waters.values().filter(|w| **w == k).count();
+        use bevy_civ::terrain::WaterKind::*;
+        println!("--- terrain: {flood} flood plains, {volcano} volcanoes, {shields} grassland with a shield; water: {} coast, {} sea, {} ocean, {} lake", kind(Coast), kind(Sea), kind(Ocean), kind(Lake));
     }
 }
 

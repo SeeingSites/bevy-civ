@@ -365,3 +365,106 @@ mod pillage_tests {
         assert_eq!(pillage_target(&[Improvement::Pollution]), None);
     }
 }
+
+/// Civilization III's waters: coast beside land, sea a tile further out, ocean beyond; and lakes,
+/// small bodies of fresh water shut in by land.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WaterKind {
+    Coast,
+    Sea,
+    Ocean,
+    Lake,
+}
+
+impl WaterKind {
+    pub fn name(&self) -> &'static str {
+        match self {
+            WaterKind::Coast => "Coast",
+            WaterKind::Sea => "Sea",
+            WaterKind::Ocean => "Ocean",
+            WaterKind::Lake => "Lake",
+        }
+    }
+
+    /// Food, shields, commerce (https://civilization.fandom.com/wiki/List_of_terrains_in_Civ3).
+    pub fn yields(&self) -> (u32, u32, u32) {
+        match self {
+            WaterKind::Coast => (1, 0, 2),
+            WaterKind::Sea => (1, 0, 1),
+            WaterKind::Ocean => (0, 0, 0),
+            WaterKind::Lake => (2, 0, 2),
+        }
+    }
+}
+
+/// A body of water of at most this many tiles, shut in by land, is a lake.
+pub const LAKE_SIZE: usize = 12;
+
+/// How far out a water tile lies: 1 coast (land beside it), 2 sea (land within two tiles), 3 ocean.
+pub fn water_depth(at: hexx::Hex, is_land: impl Fn(hexx::Hex) -> bool) -> u8 {
+    if at.all_neighbors().iter().any(|n| is_land(*n)) {
+        1
+    } else if hexx::shapes::hexagon(at, 2).any(|n| is_land(n)) {
+        2
+    } else {
+        3
+    }
+}
+
+/// The kind of every water tile: lakes (bodies of at most [`LAKE_SIZE`] tiles), and by distance from
+/// land coast, sea and ocean. `land` is every land tile of the map.
+pub fn classify_water(water: &std::collections::HashSet<hexx::Hex>, land: &std::collections::HashSet<hexx::Hex>) -> std::collections::HashMap<hexx::Hex, WaterKind> {
+    let mut kinds = std::collections::HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for start in water {
+        if !seen.insert(*start) {
+            continue;
+        }
+        let mut body = vec![*start];
+        let mut i = 0;
+        while i < body.len() {
+            for n in body[i].all_neighbors() {
+                if water.contains(&n) && seen.insert(n) {
+                    body.push(n);
+                }
+            }
+            i += 1;
+        }
+        // A lake is shut in by land: every tile around the body is land (none off the map).
+        let shut_in = body.iter().all(|h| h.all_neighbors().iter().all(|n| water.contains(n) || land.contains(n)));
+        for h in body.iter().copied() {
+            let kind = if body.len() <= LAKE_SIZE && shut_in {
+                WaterKind::Lake
+            } else {
+                match water_depth(h, |n| land.contains(&n)) {
+                    1 => WaterKind::Coast,
+                    2 => WaterKind::Sea,
+                    _ => WaterKind::Ocean,
+                }
+            };
+            kinds.insert(h, kind);
+        }
+    }
+    kinds
+}
+
+#[cfg(test)]
+mod water_tests {
+    use super::*;
+    use hexx::Hex;
+    use std::collections::HashSet;
+
+    #[test]
+    fn coast_sea_ocean_and_lakes() {
+        // Land at x <= 0, open water beyond; a pond of one tile inside the land at (-3, 0).
+        let all: Vec<Hex> = hexx::shapes::hexagon(Hex::ZERO, 8).collect();
+        let pond = Hex::new(-3, 0);
+        let water: HashSet<Hex> = all.iter().copied().filter(|h| h.x > 0 || *h == pond).collect();
+        let land: HashSet<Hex> = all.iter().copied().filter(|h| !water.contains(h)).collect();
+        let kinds = classify_water(&water, &land);
+        assert_eq!(kinds[&pond], WaterKind::Lake);
+        assert_eq!(kinds[&Hex::new(1, 0)], WaterKind::Coast);
+        assert_eq!(kinds[&Hex::new(2, 0)], WaterKind::Sea);
+        assert_eq!(kinds[&Hex::new(5, 0)], WaterKind::Ocean);
+    }
+}

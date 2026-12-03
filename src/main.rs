@@ -343,6 +343,8 @@ pub struct MapData {
     pub water: HashSet<Hex>,
     /// The terrain of every tile (kept in step with the tiles when land is cleared).
     pub terrain: HashMap<Hex, Terrain>,
+    /// What kind of water each water tile is (coast, sea, ocean or lake; derived from the map).
+    pub waters: HashMap<Hex, bevy_civ::terrain::WaterKind>,
     /// World-space bounding box of the tile centres.
     pub min: Vec2,
     pub max: Vec2,
@@ -750,12 +752,28 @@ pub struct MapClick {
 pub struct Rivers {
     pub paths: Vec<Vec<Hex>>,
     pub tiles: HashSet<Hex>,
+    /// Lake tiles (derived from the map when a game starts or loads; not saved).
+    #[serde(skip)]
+    pub lakes: HashSet<Hex>,
+}
+
+impl Rivers {
+    /// Fresh water at or beside `at` (Civilization III): a river on or beside it, or a lake beside it.
+    pub fn fresh(&self, at: Hex) -> bool {
+        self.tiles.contains(&at) || at.all_neighbors().iter().any(|n| self.tiles.contains(n) || self.lakes.contains(n))
+    }
 }
 
 /// Road tiles the player cannot use as roads yet: on a river, outside a city, until Engineering
 /// builds bridges (Civilization III; the computer players keep the same rule in `ai.rs`).
-#[derive(Resource, Default)]
-pub struct Bridges(pub HashSet<Hex>);
+#[derive(Resource)]
+pub struct Bridges(pub HashSet<Hex>, pub u8);
+
+impl Default for Bridges {
+    fn default() -> Self {
+        Bridges(HashSet::new(), 1)
+    }
+}
 
 impl Bridges {
     /// The road network as the player may use it.
@@ -777,6 +795,11 @@ fn update_bridges(tech: Res<TechState>, rivers: Option<Res<Rivers>>, cities: Que
     };
     if bridges.0 != blocked {
         bridges.0 = blocked;
+    }
+    // How far out the player's ships may sail (the second field): see `pathfinding::sea_reach`.
+    let reach = bevy_civ::pathfinding::sea_reach(&tech.researched);
+    if bridges.1 != reach {
+        bridges.1 = reach;
     }
 }
 
@@ -1244,7 +1267,7 @@ fn setup_world(
     let layout = HexLayout::flat().with_hex_size(client::map::HEX_SIZE);
     // Resources, rivers and villages: from the scenario's seed when it has one (the same world again).
     let mut rng = scenario::world_rng(scenario.seed, 1);
-    let mut map = MapData { layout, cells: HashSet::new(), water: HashSet::new(), terrain: HashMap::new(), min: Vec2::splat(f32::MAX), max: Vec2::splat(f32::MIN) };
+    let mut map = MapData { layout, cells: HashSet::new(), water: HashSet::new(), terrain: HashMap::new(), waters: HashMap::new(), min: Vec2::splat(f32::MAX), max: Vec2::splat(f32::MIN) };
     // A developed world: the land around every city already worked (see `developed_land`).
     let worked: HashMap<Hex, Vec<Improvement>> = if scenario.developed { developed_land(&scenario, &defs) } else { HashMap::new() };
     let mut order: Vec<Hex> = Vec::new();
@@ -1265,7 +1288,7 @@ fn setup_world(
     }
     // Rivers, then what they and the mountains make of the land (Civilization III): desert along a
     // river is flood plain, and some mountains are volcanoes.
-    let rivers = Rivers::generate(&map.terrain, &mut rng);
+    let mut rivers = Rivers::generate(&map.terrain, &mut rng);
     for hex in &order {
         let t = map.terrain[hex];
         let becomes = match t {
@@ -1275,6 +1298,10 @@ fn setup_world(
         };
         map.terrain.insert(*hex, becomes);
     }
+    // Coast, sea, ocean and lakes (Civilization III), from where the land lies.
+    let land: HashSet<Hex> = map.cells.difference(&map.water).copied().collect();
+    map.waters = bevy_civ::terrain::classify_water(&map.water, &land);
+    rivers.lakes = map.waters.iter().filter(|(_, k)| **k == bevy_civ::terrain::WaterKind::Lake).map(|(h, _)| *h).collect();
     for hex in order {
         let terrain = map.terrain[&hex];
         commands.spawn(HexTile { coord: hex, terrain, improvements: worked.get(&hex).cloned().unwrap_or_default(), resource: random_resource(&mut rng, terrain) });
@@ -1842,7 +1869,7 @@ fn handle_map_click(
                 let in_area = supplies.territory.get(&hex).is_some_and(|(o, home)| *o == PLAYER && *home == city.position);
                 if city.owner == PLAYER && in_area && hex != city.position && !own_units_here {
                     let value = |h: Hex| tiles.iter().find(|t| t.coord == h).map(|t| {
-                        let y = bevy_civ::tiles::tile_yield_at(h, t.terrain, &t.improvements, None, rivers.tiles.contains(&h));
+                        let y = bevy_civ::tiles::tile_yield_at(h, t.terrain, map.waters.get(&h).copied(), &t.improvements, None, rivers.tiles.contains(&h));
                         y.0 * 2 + y.1 * 2 + y.2
                     }).unwrap_or(0);
                     if let Some(message) = toggle_worked(&mut city, hex, value) {
@@ -1978,7 +2005,7 @@ fn handle_map_click(
             log.push(reason);
             continue;
         }
-        let travel = player_travel(unit.unit_type, &ports);
+        let travel = player_travel(unit.unit_type, &ports, bridges.1);
         let roads = road_network(tiles.iter(), cities.iter().map(|(_, c)| c.position));
     let roads = bridges.apply(roads);
         let Some(route) = find_route(unit.position, hex, tiles.iter().map(|t| (t.coord, t.terrain)), &roads, travel) else {
@@ -2214,7 +2241,7 @@ fn handle_map_click(
                     continue;
                 }
                 seats = seats.saturating_sub(usize::from(boarding));
-                let travel = player_travel(unit.unit_type, &ports);
+                let travel = player_travel(unit.unit_type, &ports, bridges.1);
                 let Some(route) = find_route(unit.position, hex, tiles.iter().map(|t| (t.coord, t.terrain)), &roads, travel) else { continue };
                 let approach = if enemy.is_some() { &route[..route.len() - 1] } else { &route[..] };
                 let mut trail = Vec::new();
@@ -2266,10 +2293,10 @@ pub fn spy_target(here: Hex, cities: impl Iterator<Item = (Hex, u32)>) -> Option
 
 /// How the player's units of a kind travel, given where the ports are. Troops cross the sea only
 /// aboard ships, so their routes keep to the land (a route may end on a ship's tile, to board it).
-fn player_travel(unit: UnitType, ports: &HashSet<Hex>) -> Travel<'_> {
+fn player_travel(unit: UnitType, ports: &HashSet<Hex>, reach: u8) -> Travel<'_> {
     match unit.domain() {
         Domain::Sea if unit.coastal() => Travel::Coast(ports),
-        Domain::Sea => Travel::Sea(ports),
+        Domain::Sea => Travel::Sea(ports, reach),
         Domain::Air => Travel::Air,
         Domain::Land => bevy_civ::pathfinding::land_travel(unit.is_wheeled(), false),
     }
@@ -2454,7 +2481,7 @@ fn continue_orders(
             commands.entity(entity).remove::<GoTo>();
             continue;
         }
-        let travel = player_travel(unit.unit_type, &ports);
+        let travel = player_travel(unit.unit_type, &ports, bridges.1);
         let Some(route) = find_route(unit.position, target, land.iter().copied(), &roads, travel) else {
             log.push(format!("Your {name} can no longer reach its destination."));
             commands.entity(entity).remove::<GoTo>();
@@ -2539,7 +2566,7 @@ fn auto_explore(
             continue;
         }
         let sea = unit.unit_type.domain() == Domain::Sea;
-        let travel = player_travel(unit.unit_type, &ports);
+        let travel = player_travel(unit.unit_type, &ports, bridges.1);
         let mut found_any = false;
         for _ in 0..4 {
             if !unit.can_move() {
@@ -2609,7 +2636,7 @@ fn automate_workers(
     let steam = tech.researched.contains(&Tech::Railroad);
     let farms: HashSet<Hex> = tiles.iter().filter(|t| t.improvements.contains(&Improvement::Farm)).map(|t| t.coord).collect();
     let electricity = tech.researched.contains(&Tech::Electricity);
-    let watered = |at: Hex| bevy_civ::tiles::irrigable(at, |h| rivers.tiles.contains(&h), |h| map.water.contains(&h) || farms.contains(&h) || city_tiles.contains(&h), electricity);
+    let watered = |at: Hex| bevy_civ::tiles::irrigable(at, |h| rivers.tiles.contains(&h), |h| rivers.lakes.contains(&h) || farms.contains(&h) || city_tiles.contains(&h), electricity);
     // The job a tile needs, if any, with its urgency (lower is sooner).
     let job = |tile: &HexTile| -> Option<(u8, Improvement)> {
         let ours = supplies.territory.get(&tile.coord).is_some_and(|(o, _)| *o == PLAYER);
@@ -2695,7 +2722,7 @@ fn preview_route(
     }
     *planned = Some(key);
     let ports: HashSet<Hex> = cities.iter().filter(|c| c.owner == PLAYER).map(|c| c.position).collect();
-    let travel = player_travel(unit.unit_type, &ports);
+    let travel = player_travel(unit.unit_type, &ports, bridges.1);
     let roads = road_network(tiles.iter(), cities.iter().map(|c| c.position));
     let roads = bridges.apply(roads);
     let Some(route) = find_route(unit.position, target, tiles.iter().map(|t| (t.coord, t.terrain)), &roads, travel) else {
@@ -2931,7 +2958,7 @@ fn apply_actions(
                     continue;
                 };
                 let limit = walled.get(city_entity).map(|(_, b)| {
-                    let fresh = rivers.tiles.contains(&here) || here.all_neighbors().iter().any(|n| rivers.tiles.contains(n));
+                    let fresh = rivers.fresh(here);
                     Building::size_limit(&b.buildings, fresh)
                 }).unwrap_or(8);
                 let Ok(mut city) = cities.get_mut(city_entity) else { continue };
@@ -3529,11 +3556,11 @@ fn apply_actions(
                     let watered = bevy_civ::tiles::irrigable(
                         tile.coord,
                         |h| rivers.tiles.contains(&h),
-                        |h| map.water.contains(&h) || farmed(h) || cities.iter().any(|c| c.position == h),
+                        |h| rivers.lakes.contains(&h) || farmed(h) || cities.iter().any(|c| c.position == h),
                         tech.researched.contains(&Tech::Electricity),
                     );
                     if !watered {
-                        log.push("A farm needs fresh water: a river here or beside it, or the sea, a lake, a city or another farm beside it (Electricity brings water anywhere).");
+                        log.push("A farm needs fresh water: a river here or beside it, or a lake, a city or another farm beside it - not the salt sea (Electricity brings water anywhere).");
                         continue;
                     }
                 }
@@ -4470,7 +4497,7 @@ fn process_turn(
             narcotics: city.narcotics,
             trade: city.land.2,
             corruption: (corruption * 100.0).round() as u32,
-            water_limit: Building::size_limit(&buildings.buildings, rivers.tiles.contains(&city.position) || city.position.all_neighbors().iter().any(|n| rivers.tiles.contains(n))),
+            water_limit: Building::size_limit(&buildings.buildings, rivers.fresh(city.position)),
         };
         let mut needs_orders = false;
         let mut just_trained = false;
@@ -4613,7 +4640,7 @@ fn process_turn(
         }
         let idle = unrest || disorder || resisting;
         if !idle {
-            let fresh_water = rivers.tiles.contains(&city.position) || city.position.all_neighbors().iter().any(|n| rivers.tiles.contains(n));
+            let fresh_water = rivers.fresh(city.position);
             match city.process_food(&buildings, fresh_water) {
                 Growth::Grew if mine => log.push(format!("{} grows to size {}.", city.name, city.population)),
                 Growth::Starved if mine => log.push(format!("{} is starving and shrinks to size {}.", city.name, city.population)),
@@ -5003,7 +5030,7 @@ fn process_turn(
         let prospects: Vec<Prospect> = cities
             .iter()
             .map(|(c, b, h)| {
-                let fresh_water = rivers.tiles.contains(&c.position) || c.position.all_neighbors().iter().any(|n| rivers.tiles.contains(n));
+                let fresh_water = rivers.fresh(c.position);
                 Prospect {
                     at: c.position,
                     owner: c.owner,
@@ -6783,7 +6810,7 @@ pub fn dominates(held: usize, total: usize, peoples: usize) -> bool {
 #[allow(clippy::too_many_arguments)]
 /// What a city's governor weighs in choosing its focus (see `bevy_civ::tiles::suggest`).
 pub fn city_situation(city: &City, buildings: &CityBuildings, happiness: Option<&Happiness>, at_war: bool, rivers: &Rivers) -> bevy_civ::tiles::Situation {
-    let fresh_water = rivers.tiles.contains(&city.position) || city.position.all_neighbors().iter().any(|n| rivers.tiles.contains(n));
+    let fresh_water = rivers.fresh(city.position);
     let capped = city.population >= Building::size_limit(&buildings.buildings, fresh_water);
     // One more citizen would tip the city into disorder.
     let restless = happiness.is_some_and(|h| h.unhappy + 1 > h.happy && h.unhappy > 0);
@@ -6812,7 +6839,7 @@ pub fn effective_focus(city: &City, situation: &bevy_civ::tiles::Situation) -> b
 
 pub fn work_tiles(
     (supplies, rivers, tech, civs, diplomacy): (Res<Supplies>, Res<Rivers>, Res<TechState>, Res<Civilizations>, Res<Diplomacy>),
-    (state, golden, mut last_rules): (Res<GameState>, Res<GoldenAges>, Local<Vec<(u32, Government, bool)>>),
+    (state, golden, mut last_rules, map): (Res<GameState>, Res<GoldenAges>, Local<Vec<(u32, Government, bool)>>, Res<MapData>),
     tiles: Query<&HexTile>,
     units: Query<&Unit>,
     mut cities: Query<(&mut City, &CityBuildings, Option<&Happiness>)>,
@@ -6836,7 +6863,7 @@ pub fn work_tiles(
     let yield_for = |owner: u32, hex: Hex| -> Option<bevy_civ::tiles::Yield> {
         let t = tile_at.get(&hex)?;
         let resource = t.resource.filter(|r| r.reveal_tech().is_none_or(|need| knows(owner, need)));
-        Some(bevy_civ::tiles::tile_yield_at(hex, t.terrain, &t.improvements, resource, rivers.tiles.contains(&hex)))
+        Some(bevy_civ::tiles::tile_yield_at(hex, t.terrain, map.waters.get(&hex).copied(), &t.improvements, resource, rivers.tiles.contains(&hex)))
     };
     let mut areas: HashMap<Hex, Vec<Hex>> = HashMap::new();
     for (hex, (_, home)) in &supplies.territory {
@@ -7085,6 +7112,7 @@ mod tests {
             cells: HashSet::new(),
             water: HashSet::new(),
             terrain: HashMap::new(),
+            waters: HashMap::new(),
             min: Vec2::ZERO,
             max: Vec2::ZERO,
         }
