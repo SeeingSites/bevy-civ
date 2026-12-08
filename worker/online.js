@@ -9,6 +9,9 @@
 //   POST /api/game/resign  {game, token, base_version}          -> {ok, version}
 //   POST /api/game/skip    {game, token, base_version}          -> {ok, version}   (after the deadline)
 //   POST /api/game/delete  {game, token}                        -> {ok}            (the host only)
+//   POST /api/game/push    {game, token, endpoint, remove?}     -> {ok}            (see push.js)
+//
+// When the move passes to a seat, `tell(game, seat)` (from index.js) sends its browsers a push.
 //
 // Every change to a game (a turn, a resignation, a skip) adds one to its version. A turn names the
 // version it was built on (base_version): a turn built on anything older is refused with 409, so a
@@ -21,6 +24,8 @@
 //
 // A save is checked against the stored one for changes no turn could make (see `checkTurn`): this
 // is a light check, not the rules of the game; see docs/online-play.md.
+
+import { register } from "./push.js";
 
 export const LIMITS = {
   // Base64 of the gzipped save, as sent.
@@ -380,7 +385,7 @@ export async function fetchGame(env, body, ip) {
   });
 }
 
-export async function uploadTurn(env, body, ip) {
+export async function uploadTurn(env, body, ip, tell = () => {}) {
   const row = await seatOf(env, body);
   if (!row || row.game_status === "deleted") return json({ error: "No such game, or not your invitation." }, 404);
   if (!(await allow(env, `turn:${row.game}:${row.seat}`, LIMITS.RATE.turn)) || !(await allow(env, `turnip:${ip}`, LIMITS.RATE.turn * 4))) return tooMany();
@@ -427,12 +432,13 @@ export async function uploadTurn(env, body, ip) {
     ...save.parts,
   ]);
   if (moved.meta.changes !== 1) return json({ error: "Another copy of this move reached the server first. Open the game again from Online games.", code: "stale" }, 409);
+  if (next !== row.seat) tell(row.game, next);
   return json({ ok: true, version: row.version + 1 });
 }
 
 // A seat leaves the table (resign), or is handed to the computer after missing the deadline (skip):
 // its people play on under the computer, and the move passes on if it was theirs.
-async function leave(env, row, leaving, reason) {
+async function leave(env, row, leaving, reason, tell = () => {}) {
   const seats = await seatsOf(env, row.game);
   const order = orderOf(row, seats);
   const playing = new Set(seats.filter((s) => s.status === "playing").map((s) => s.seat));
@@ -467,26 +473,27 @@ async function leave(env, row, leaving, reason) {
     ),
   ]);
   if (moved.meta.changes !== 1) return json({ error: "The game moved on meanwhile; please look again.", code: "stale" }, 409);
+  if (playing.size > 0 && nextSeat !== row.next_seat) tell(row.game, nextSeat);
   return json({ ok: true, version: row.version + 1, next_seat: nextSeat });
 }
 
-export async function resign(env, body, ip) {
+export async function resign(env, body, ip, tell) {
   if (!(await allow(env, `action:${ip}`, LIMITS.RATE.action))) return tooMany();
   const row = await seatOf(env, body);
   if (!row || row.game_status !== "active") return json({ error: "No such game, or not your invitation." }, 404);
   if (row.seat_status !== "playing") return json({ error: "You have already left this game." }, 409);
   if (body.base_version !== undefined && body.base_version !== row.version) return json({ error: "The game moved on meanwhile; please look again.", code: "stale" }, 409);
-  return leave(env, row, row.seat, "resigned");
+  return leave(env, row, row.seat, "resigned", tell);
 }
 
-export async function skip(env, body, ip) {
+export async function skip(env, body, ip, tell) {
   if (!(await allow(env, `action:${ip}`, LIMITS.RATE.action))) return tooMany();
   const row = await seatOf(env, body);
   if (!row || row.game_status !== "active") return json({ error: "No such game, or not your invitation." }, 404);
   if (row.seat_status !== "playing" || row.next_seat === row.seat) return json({ error: "Only another player still in the game may do that." }, 403);
   if (Date.now() <= deadline(row)) return json({ error: "They still have time to move.", deadline: new Date(deadline(row)).toISOString() }, 409);
   if (body.base_version !== undefined && body.base_version !== row.version) return json({ error: "The game moved on meanwhile; please look again.", code: "stale" }, 409);
-  return leave(env, row, row.next_seat, "computer");
+  return leave(env, row, row.next_seat, "computer", tell);
 }
 
 export async function deleteGame(env, body, ip) {
@@ -501,6 +508,13 @@ export async function deleteGame(env, body, ip) {
   return json({ ok: true });
 }
 
+export async function pushSeat(env, body, ip) {
+  if (!(await allow(env, `action:${ip}`, LIMITS.RATE.action))) return tooMany();
+  const row = await seatOf(env, body);
+  if (!row || row.game_status !== "active") return json({ error: "No such game, or not your invitation." }, 404);
+  return register(env, row, body);
+}
+
 // The daily clean-up: games nobody has moved in for EXPIRE_DAYS, deleted games after a week (so
 // their players see why), and old rate-limit windows.
 export async function cleanUp(env, at = Date.now()) {
@@ -510,8 +524,9 @@ export async function cleanUp(env, at = Date.now()) {
   const results = await env.DB.batch([
     env.DB.prepare(`DELETE FROM game_saves WHERE game IN (${pick})`).bind(stale, gone),
     env.DB.prepare(`DELETE FROM game_seats WHERE game IN (${pick})`).bind(stale, gone),
+    env.DB.prepare(`DELETE FROM push_subs WHERE game IN (${pick})`).bind(stale, gone),
     env.DB.prepare("DELETE FROM games WHERE (status = 'active' AND updated < ?1) OR (status = 'deleted' AND updated < ?2)").bind(stale, gone),
     env.DB.prepare("DELETE FROM rate_limits WHERE window < ?").bind(Math.floor(at / 3600_000) - 2),
   ]);
-  return { games: results[2].meta.changes };
+  return { games: results[3].meta.changes };
 }
