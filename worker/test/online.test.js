@@ -9,6 +9,9 @@ import { after, checkTurn, summarize } from "../online.js";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 let mf;
 let db;
+// Requests the Worker sends out (web pushes), and how the push service answers them.
+let outbound = [];
+let pushStatus = 201;
 
 async function migrate() {
   for (const file of readdirSync(`${root}/migrations`).sort()) {
@@ -29,7 +32,13 @@ beforeEach(async () => {
     // The newest date this Miniflare's runtime knows; the Worker uses nothing newer.
     compatibilityDate: "2026-08-01",
     d1Databases: ["DB"],
+    outboundService: async (request) => {
+      outbound.push({ url: request.url, headers: Object.fromEntries(request.headers) });
+      return new Response(null, { status: pushStatus });
+    },
   });
+  outbound = [];
+  pushStatus = 201;
   db = await mf.getD1Database("DB");
   await migrate();
 });
@@ -300,5 +309,65 @@ describe("the edges", () => {
     for (let i = 0; i < 11; i++) statuses.push((await call("create", { seats: [0, 1], next_seat: 1, turn: 1, save: pack(save()) }, { "cf-connecting-ip": "198.51.100.7" })).status);
     expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
     expect(statuses[10]).toBe(429);
+  });
+});
+
+describe("your move notifications", () => {
+  const FCM = "https://fcm.googleapis.com/fcm/send/abc123";
+  const settle = async (n) => {
+    for (let i = 0; i < 100 && outbound.length < n; i++) await new Promise((r) => setTimeout(r, 20));
+  };
+  const key = async () => {
+    const res = await mf.dispatchFetch("http://localhost/api/push/key", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    return (await res.json()).key;
+  };
+
+  it("pushes to the next player's browser when a turn passes to them, signed with the server's key", async () => {
+    const { createPublicKey, verify } = await import("node:crypto");
+    const g = await newGame();
+    expect((await call("push", { game: g.game, token: g.host, endpoint: FCM })).ok).toBe(true);
+    const up = await call("turn", { game: g.game, token: g.guest, base_version: 1, upload_id: "u1", turn: 2, next_seat: 0, save: pack(save({ turn: 2 })) });
+    expect(up.ok).toBe(true);
+    await settle(1);
+    expect(outbound.map((o) => o.url)).toEqual([FCM]);
+    const auth = outbound[0].headers.authorization;
+    const [, jwt, k] = auth.match(/^vapid t=([^,]+), k=(.+)$/);
+    const pub = await key();
+    expect(k).toBe(pub);
+    const raw = Buffer.from(pub, "base64url");
+    const publicKey = createPublicKey({ key: { kty: "EC", crv: "P-256", x: raw.subarray(1, 33).toString("base64url"), y: raw.subarray(33).toString("base64url") }, format: "jwk" });
+    const [h, p, sig] = jwt.split(".");
+    expect(verify("sha256", Buffer.from(`${h}.${p}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(sig, "base64url"))).toBe(true);
+    const claims = JSON.parse(Buffer.from(p, "base64url").toString());
+    expect(claims.aud).toBe("https://fcm.googleapis.com");
+    expect(claims.sub).toBe("http://localhost");
+    expect(claims.exp).toBeGreaterThan(Date.now() / 1000);
+  });
+
+  it("forgets a browser the push service says has gone, and refuses addresses that are not push services", async () => {
+    const g = await newGame();
+    expect((await call("push", { game: g.game, token: g.host, endpoint: "https://example.com/hook" })).status).toBe(400);
+    expect((await call("push", { game: g.game, token: g.host, endpoint: "http://fcm.googleapis.com/x" })).status).toBe(400);
+    expect((await call("push", { game: g.game, token: "nope", endpoint: FCM })).status).toBe(404);
+    await call("push", { game: g.game, token: g.host, endpoint: FCM });
+    pushStatus = 410;
+    await call("turn", { game: g.game, token: g.guest, base_version: 1, upload_id: "u1", turn: 2, next_seat: 0, save: pack(save({ turn: 2 })) });
+    await settle(1);
+    for (let i = 0; i < 50; i++) {
+      if (!(await db.prepare("SELECT COUNT(*) AS n FROM push_subs").first()).n) break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    expect((await db.prepare("SELECT COUNT(*) AS n FROM push_subs").first()).n).toBe(0);
+  });
+
+  it("tells the player the move passes to when someone resigns, and keeps the key once made", async () => {
+    const g = await newGame();
+    await call("push", { game: g.game, token: g.host, endpoint: FCM });
+    await call("push", { game: g.game, token: g.host, endpoint: FCM, remove: true });
+    await call("push", { game: g.game, token: g.host, endpoint: FCM + "2" });
+    expect((await call("resign", { game: g.game, token: g.guest })).ok).toBe(true);
+    await settle(1);
+    expect(outbound.map((o) => o.url)).toEqual([FCM + "2"]);
+    expect(await key()).toBe(await key());
   });
 });

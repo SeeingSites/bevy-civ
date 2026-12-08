@@ -91,7 +91,7 @@
       <div class="links">
         <button class="link" id="newslink" type="button">✉ Get news of our next games</button>
       </div>
-      <div id="online" aria-live="polite"><h2>Online games</h2><div id="games"></div></div>
+      <div id="online" aria-live="polite"><h2>Online games</h2><div id="games"></div><p id="bell" class="small" hidden><button class="link" id="bellbtn" type="button">🔔 Tell me when it is my move</button> <span id="bellmsg" role="status"></span></p></div>
       <form id="news" novalidate>
         <input id="email" type="email" autocomplete="email" placeholder="you@example.com" aria-label="Email address">
         <div class="chips" aria-label="What do you enjoy?">
@@ -326,10 +326,51 @@
         }
         render();
       };
+      // "Your move" notifications (worker/push.js): this browser's push address, registered with
+      // the server for each game it sits at (entry.push remembers which address was registered).
+      const pushable = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && window.isSecureContext;
+      const bell = document.getElementById("bell");
+      const bellMsg = document.getElementById("bellmsg");
+      let pushSub = null;
+      const enlist = async (entry) => {
+        if (!pushSub || entry.push === pushSub.endpoint) return;
+        try {
+          await api("push", { game: entry.game, token: entry.token, endpoint: pushSub.endpoint });
+          keep(mine().map((g) => (g.game === entry.game && g.seat === entry.seat ? { ...g, push: pushSub.endpoint } : g)));
+        } catch {}
+      };
+      const showBell = () => {
+        bell.hidden = !pushable || Notification.permission === "denied" || mine().length === 0;
+        document.getElementById("bellbtn").hidden = !!pushSub;
+        if (pushSub) bellMsg.textContent = "🔔 This browser will tell you when it is your move.";
+      };
+      const keyBytes = (k) => Uint8Array.from(atob(k.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      document.getElementById("bellbtn").onclick = async () => {
+        bellMsg.textContent = "";
+        try {
+          if ((await Notification.requestPermission()) !== "granted") { bellMsg.textContent = "Notifications are turned off for this site in the browser's settings."; return; }
+          const reg = await navigator.serviceWorker.ready;
+          const answer = await fetch("/api/push/key", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+          const { key } = await answer.json();
+          pushSub = (await reg.pushManager.getSubscription()) || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
+          for (const entry of mine()) await enlist(entry);
+          showBell();
+        } catch (error) {
+          bellMsg.textContent = `Notifications could not be turned on: ${error.message}`;
+        }
+      };
+      if (pushable && Notification.permission === "granted") {
+        navigator.serviceWorker.ready.then((reg) => reg.pushManager.getSubscription()).then((sub) => {
+          pushSub = sub;
+          showBell();
+          for (const entry of mine()) enlist(entry);
+        }).catch(() => {});
+      }
       const forget = (entry) => { keep(mine().filter((g) => !(g.game === entry.game && g.seat === entry.seat))); render(); };
       const render = async () => {
         const games = mine();
         panel.classList.toggle("some", games.length > 0 || !!pending);
+        showBell();
         list.innerHTML = "";
         if (pending) {
           const row = document.createElement("div");
@@ -355,6 +396,7 @@
             name.textContent = `${entry.title}, turn ${state.turn} - ${where}`;
             const tools = document.createElement("span");
             tools.className = "tools";
+            if (state.your_status === "playing" && state.status === "active") enlist(entry);
             if (state.your_move) button(tools, "Play your move", (b) => playMove(entry, b));
             if (state.can_skip) button(tools, `Hand ${whose || "them"} to the computer`, (b) => act("skip", entry, b, `${whose || "The player"} has not moved in time. Let the computer play their people from now on?`), true);
             if (state.your_status === "playing") button(tools, "Resign", (b) => act("resign", entry, b, "Leave this game? The computer will play your people from now on."), true);

@@ -39,7 +39,18 @@ the same result. Games on one computer keep the seed at 0 and roll as before.
 - When the seat that leaves was the last of the round, the new last seat runs the world's turn.
 - **Delete** (the host only) ends the game for everyone. Nobody left playing: the game ends.
 - Clean-up (daily cron, `17 9 * * *` UTC): games idle 30 days and deleted games after 7 days are
-  removed; old rate-limit counters are pruned.
+  removed (with their push addresses); old rate-limit counters are pruned.
+
+## "Your move" notifications
+In the browser, **🔔 Tell me when it is my move** (under Online games) subscribes this browser to
+web push and registers it for every game it sits at (`/api/game/push`). When the move passes to a
+seat (a turn, a resignation or a skip), the server posts an empty push to that seat's browsers,
+signed with VAPID (worker/push.js); the service worker shows "It is your move". The push carries
+nothing about the game. The signing key is made on first use and kept in D1 (`push_key`), so
+there is nothing to configure; endpoints are accepted only at the browsers' push services, and a
+push service's 404/410 forgets that browser. On iPhone and iPad, web push works only once the game
+is added to the Home Screen. The desktop app has no notifications yet: its Online games list shows
+whose move it is.
 
 ## Limits
 16 MB request body (gzipped save), 96 MB unzipped, 1 MB chunks, 2 to 8 seats, 5000 active games.

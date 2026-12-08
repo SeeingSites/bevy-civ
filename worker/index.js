@@ -6,13 +6,15 @@
 //   POST /api/stats      {player, events: [{kind, scenario, turn, detail}]}   (opted-in players only)
 //   POST /api/forget     {player}                                  -> deletes that player's data
 //
-// Online games: see worker/online.js (create, state, fetch, turn, resign, skip, delete). A save
+// Online games: see worker/online.js (create, state, fetch, turn, resign, skip, delete, push) and
+// worker/push.js ("your move" notifications). A save
 // travels as base64 of its gzipped JSON.
 //
 // Nothing here identifies a player except an email they chose to give. The player id is a random
 // UUID kept in their browser.
 
-import { LIMITS, cleanUp, createGame, deleteGame, fetchGame, gameState, resign, skip, uploadTurn } from "./online.js";
+import { LIMITS, cleanUp, createGame, deleteGame, fetchGame, gameState, pushSeat, resign, skip, uploadTurn } from "./online.js";
+import { notify, publicKey } from "./push.js";
 
 const UTM = ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term"];
 const INTERESTS = new Set(["strategy", "history", "sci-fi", "fantasy", "mobile", "multiplayer"]);
@@ -134,7 +136,7 @@ function sameOrigin(request, url) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (!url.pathname.startsWith("/api/")) return env.ASSETS.fetch(request);
     if (request.method !== "POST") return json({ error: "method" }, 405);
@@ -148,6 +150,8 @@ export default {
     }
     const country = request.cf?.country ?? null;
     const ip = request.headers.get("cf-connecting-ip") ?? "local";
+    // The move has passed to `seat`: tell its browsers, after answering.
+    const tell = (game, seat) => ctx?.waitUntil(notify(env, game, seat, url.origin));
     try {
       switch (url.pathname) {
         case "/api/hello":
@@ -165,11 +169,15 @@ export default {
         case "/api/game/fetch":
           return await fetchGame(env, body, ip);
         case "/api/game/turn":
-          return await uploadTurn(env, body, ip);
+          return await uploadTurn(env, body, ip, tell);
         case "/api/game/resign":
-          return await resign(env, body, ip);
+          return await resign(env, body, ip, tell);
         case "/api/game/skip":
-          return await skip(env, body, ip);
+          return await skip(env, body, ip, tell);
+        case "/api/game/push":
+          return await pushSeat(env, body, ip);
+        case "/api/push/key":
+          return await publicKey(env);
         case "/api/game/delete":
           return await deleteGame(env, body, ip);
         default:

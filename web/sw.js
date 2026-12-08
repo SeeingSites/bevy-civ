@@ -48,3 +48,25 @@ self.addEventListener("fetch", (event) => {
     return response;
   })());
 });
+
+// "Your move" (worker/push.js): a push carries no message, only the news that a game this browser
+// asked about has passed to its player.
+self.addEventListener("push", (event) => {
+  event.waitUntil(self.registration.showNotification("Bevy Civ: your move", {
+    body: "It is your move in an online game.",
+    icon: "icon-192.png",
+    badge: "favicon-32.png",
+    tag: "your-move",
+    renotify: true,
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    // A tab already on the start screen shows the move after a refresh; one in a game is left be.
+    if (open.length) return open[0].focus();
+    return self.clients.openWindow("./");
+  })());
+});
