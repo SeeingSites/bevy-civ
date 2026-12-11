@@ -233,6 +233,24 @@ const EUROPE = { lon0: -11, lon1: 46, latTop: 61, latBottom: 33.5, cols: 64, lan
 const GREAT_WAR_MAP = { lon0: -11, lon1: 50, latTop: 61, latBottom: 28.5, cols: 66, landThreshold: 3 };
 const WORLD = { ...EARTH, cols: 110 };
 
+// The wonders standing when a period scenario opens, as `wonders` ([wonder, city or null]): the
+// ancient works long destroyed are lost to history; the rest stand where they were made, in that
+// city if the scenario has it, or beyond the map (in a city of The Modern World's map) if not.
+// Either way nobody can build them again. Wonders still to come stay open to whoever builds them.
+const LOST_ANTIQUITY = ['Great Library', 'Hanging Gardens', 'Colossus', 'Oracle', 'Great Lighthouse', 'Statue of Zeus', 'Mausoleum'].map((w) => [w, null]);
+const WONDERS_1775 = [
+  ['Pyramids', 'Cairo'], ['Great Wall', 'Beijing'], ...LOST_ANTIQUITY,
+  ["Copernicus' Observatory", 'Kraków'], ["Sun Tzu's War Academy", "Xi'an"], ["Marco Polo's Embassy", 'Venice'], ["King Richard's Crusade", 'London'],
+  ["Michelangelo's Chapel", 'Rome'], ["Leonardo's Workshop", 'Milan'], ["J.S. Bach's Cathedral", 'Leipzig'], ["Magellan's Expedition", 'Lisbon'],
+  ["Isaac Newton's College", 'London'], ["Shakespeare's Theatre", 'London'],
+];
+// The Wealth of Nations (1776): Adam Smith's work is still to come in April 1775.
+const WONDERS_1805 = [...WONDERS_1775, ["Adam Smith's Trading Company", 'Glasgow']];
+// Darwin's voyage (1831), the Statue of Liberty (1886), the Eiffel Tower (1889).
+const WONDERS_1914 = [...WONDERS_1805, ["Darwin's Voyage", 'Manchester'], ['Statue of Liberty', 'New York'], ['Eiffel Tower', 'Paris']];
+// The Hoover Dam (1936).
+const WONDERS_1939 = [...WONDERS_1914, ['Hoover Dam', 'Los Angeles']];
+
 const scenarios = [
   {
     id: 'revolution', expansion: 'revolution',
@@ -268,6 +286,7 @@ const scenarios = [
     objectives: ['Philadelphia', 'Boston', 'New York', 'Quebec', 'Halifax', 'Kingston'],
     wars: [['the United States', 'Great Britain'], ['France', 'Great Britain'], ['the United States', 'the Iroquois']],
     alliances: [['the United States', 'France'], ['Great Britain', 'the Iroquois']],
+    wonders: WONDERS_1775,
   },
   {
     id: 'napoleon', expansion: 'revolution',
@@ -312,6 +331,7 @@ const scenarios = [
     objectives: ['Paris', 'London', 'Vienna', 'Berlin', 'Saint Petersburg', 'Madrid', 'Constantinople'],
     wars: [['France', 'Great Britain'], ['France', 'Austria'], ['France', 'Russia'], ['Spain', 'Great Britain']],
     alliances: [['Great Britain', 'Austria'], ['Great Britain', 'Russia'], ['Austria', 'Russia'], ['France', 'Spain']],
+    wonders: WONDERS_1805,
   },
   {
     id: 'greatwar', expansion: 'worldwars',
@@ -343,7 +363,7 @@ const scenarios = [
         cities: [['Saint Petersburg', 30.3, 59.9, 9], ['Moscow', 37.6, 55.8, 9], ['Warsaw', 21.0, 52.2, 6], ['Kiev', 30.5, 50.45, 6], ['Odessa', 30.7, 46.5, 5], ['Riga', 24.1, 56.9, 4]],
         units: [['Rifleman', 4, 2], ['Cavalry', 2, 2], ['Artillery', 1, 2], ['Rifleman', 3, 3], ['Cavalry', 1, 3], ['Rifleman', 2, 5], ['Rifleman', 2, 1], ['Ironclad', 1, 4], ['Engineers', 1, 1]],
         cityNames: ['Minsk', 'Smolensk', 'Kharkov', 'Tula', 'Kazan', 'Sevastopol'] },
-      { name: 'Italy', adjective: 'Italian', leader: 'Victor Emmanuel', portrait: 26, aggression: 0.45, gold: 180, government: 'Monarchy', techs: GREAT_WAR,
+      { name: 'Italy', adjective: 'Italian', leader: 'Victor Emmanuel', portrait: 26, aggression: 0.45, gold: 180, government: 'Monarchy', techs: knowing(...GREAT_WAR, 'Monotheism'),
         cities: [['Rome', 12.5, 41.9, 8], ['Milan', 9.2, 45.5, 7], ['Naples', 14.25, 40.85, 6], ['Turin', 7.7, 45.07, 5], ['Venice', 12.3, 45.44, 4], ['Palermo', 13.36, 38.1, 4], ['Tripoli', 13.2, 32.9, 2]],
         units: [['Rifleman', 3, 1], ['Artillery', 1, 1], ['Rifleman', 2, 4], ['Rifleman', 2, 0], ['Battleship', 1, 2], ['Destroyer', 1, 2], ['Rifleman', 1, 6], ['Engineers', 1, 0]],
         cityNames: ['Florence', 'Genoa', 'Bologna', 'Bari', 'Trento', 'Cagliari'] },
@@ -355,6 +375,7 @@ const scenarios = [
     objectives: ['Paris', 'Berlin', 'London', 'Vienna', 'Saint Petersburg', 'Warsaw', 'Rome', 'Constantinople', 'Strasbourg', 'Budapest'],
     wars: [['Germany', 'France'], ['Germany', 'Russia'], ['Germany', 'the United Kingdom'], ['Austria-Hungary', 'Russia'], ['Austria-Hungary', 'France'], ['Austria-Hungary', 'the United Kingdom']],
     alliances: [['Germany', 'Austria-Hungary'], ['Germany', 'the Ottomans'], ['France', 'Russia'], ['France', 'the United Kingdom'], ['the United Kingdom', 'Russia']],
+    wonders: WONDERS_1914,
   },
   {
     id: 'ww2', expansion: 'worldwars',
@@ -370,7 +391,7 @@ const scenarios = [
         cities: [['Berlin', 13.4, 52.5, 12], ['Munich', 11.6, 48.1, 8], ['Hamburg', 10.0, 53.55, 8], ['Vienna', 16.4, 48.2, 8], ['Königsberg', 20.5, 54.7, 5], ['Cologne', 6.95, 50.94, 8]],
         units: [['Tank', 3, 0], ['Infantry', 3, 0], ['Artillery', 2, 0], ['Fighter', 2, 0], ['Bomber', 2, 0], ['Infantry', 2, 4], ['Tank', 2, 4], ['Infantry', 2, 1], ['Tank', 2, 5], ['Infantry', 2, 5], ['Artillery', 1, 5], ['Submarine', 3, 2], ['Battleship', 1, 2], ['Engineers', 1, 0]],
         cityNames: ['Cologne', 'Frankfurt', 'Leipzig', 'Dresden', 'Stuttgart', 'Bremen'] },
-      { name: 'Italy', adjective: 'Italian', leader: 'The Prime Minister', portrait: 20, aggression: 0.6, gold: 240, government: 'Fascism', techs: WORLD_WAR,
+      { name: 'Italy', adjective: 'Italian', leader: 'The Prime Minister', portrait: 20, aggression: 0.6, gold: 240, government: 'Fascism', techs: knowing(...WORLD_WAR, 'Monotheism'),
         cities: [['Rome', 12.5, 41.9, 9], ['Milan', 9.2, 45.5, 8], ['Naples', 14.25, 40.85, 6], ['Tripoli', 13.2, 32.9, 3], ['Addis Ababa', 38.7, 9.0, 3]],
         units: [['Infantry', 3, 0], ['Artillery', 1, 0], ['Tank', 1, 1], ['Infantry', 2, 1], ['Battleship', 2, 2], ['Destroyer', 1, 2], ['Infantry', 2, 3], ['Infantry', 1, 4], ['Fighter', 1, 0], ['Engineers', 1, 0]],
         cityNames: ['Turin', 'Florence', 'Genoa', 'Venice', 'Palermo', 'Bologna'] },
@@ -414,6 +435,7 @@ const scenarios = [
     objectives: ['London', 'Paris', 'Berlin', 'Moscow', 'Rome', 'Tokyo', 'Washington', 'Chongqing', 'Singapore', 'Cairo', 'Leningrad', 'Manila'],
     wars: [['Germany', 'the United Kingdom'], ['Germany', 'France'], ['Japan', 'China']],
     alliances: [['Germany', 'Italy'], ['Germany', 'Japan'], ['Italy', 'Japan'], ['the United Kingdom', 'France']],
+    wonders: WONDERS_1939,
   },
 ];
 
