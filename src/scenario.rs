@@ -59,7 +59,8 @@ pub struct Scenario {
     /// furnished with the buildings of their size and time.
     #[serde(default)]
     pub developed: bool,
-    /// Wonders already standing, by the city they stand in (or none: lost to history).
+    /// Wonders already standing, by the city they stand in (or none: lost to history). A city not on
+    /// this map is one beyond it: the wonder stands, but nobody here can build it or has its effect.
     #[serde(default)]
     pub wonders: Vec<(String, Option<String>)>,
     /// Draws the world from this seed: a New World's land and homes, and every map's resources and
@@ -128,6 +129,11 @@ pub struct EventUnit {
 }
 
 impl Scenario {
+    /// Whether one of the scenario's peoples starts with a city of this name.
+    pub fn has_city(&self, name: &str) -> bool {
+        self.civs.iter().any(|c| c.cities.iter().any(|c| c.name == name))
+    }
+
     /// The turn a date falls on (the turn that begins on or after it).
     pub fn turn_of(&self, year: i32, month: Option<u32>) -> u32 {
         let turns = if self.months_per_turn > 0 {
@@ -642,7 +648,10 @@ mod tests {
                 };
                 let Some(at) = at else { continue };
                 let Some(owner) = scenario.civs.iter().find(|c| c.cities.iter().any(|c| &c.name == at)) else {
-                    faults.push(format!("{}: {wonder} stands in {at}, no city", scenario.id));
+                    // Beyond this map: it must still be a real place, a city on another scenario's map.
+                    if !catalog.iter().any(|s| s.has_city(at)) {
+                        faults.push(format!("{}: {wonder} stands in {at}, no city", scenario.id));
+                    }
                     continue;
                 };
                 if let Some(t) = w.required_tech().filter(|t| !owner.techs.iter().any(|n| n == t.base_name())) {
@@ -651,6 +660,38 @@ mod tests {
             }
         }
         assert!(faults.is_empty(), "{} anachronisms:\n{}", faults.len(), faults.join("\n"));
+    }
+
+    /// A game that opens long after antiquity does not let anyone build the Pyramids again: every
+    /// ancient wonder is listed as standing (in a city, beyond the map) or lost to history.
+    #[test]
+    fn later_starts_leave_no_ancient_wonder_to_build() {
+        use bevy_civ::building::Building;
+        use bevy_civ::tech::Era;
+        let ancient: Vec<Building> =
+            Building::ALL.into_iter().filter(|b| b.is_wonder() && b.required_tech().is_some_and(|t| t.era() == Era::Ancient)).collect();
+        assert!(ancient.len() >= 9, "{ancient:?}");
+        let later: Vec<Scenario> = catalog_with(|_| true).into_iter().filter(|s| s.start_year >= 1700).collect();
+        assert_eq!(later.len(), 5, "the American Revolution, Napoleon, the two World Wars and the Modern World");
+        for s in &later {
+            for w in &ancient {
+                assert!(s.wonders.iter().any(|(name, _)| name == w.base_name()), "{}: {w:?} can still be built", s.id);
+            }
+            // The Cure for Cancer is still to be found everywhere.
+            assert!(!s.wonders.iter().any(|(name, _)| name == Building::CureForCancer.base_name()), "{}", s.id);
+        }
+        // Each wonder listed once, and none before its time.
+        for s in &later {
+            let mut names: Vec<&String> = s.wonders.iter().map(|(n, _)| n).collect();
+            names.sort();
+            names.dedup();
+            assert_eq!(names.len(), s.wonders.len(), "{}: a wonder listed twice", s.id);
+        }
+        let revolution = later.iter().find(|s| s.id == "revolution").unwrap();
+        assert!(!revolution.wonders.iter().any(|(n, _)| n == Building::AdamSmith.base_name()), "The Wealth of Nations is 1776");
+        let ww2 = later.iter().find(|s| s.id == "ww2").unwrap();
+        assert!(!ww2.wonders.iter().any(|(n, _)| n == Building::UnitedNations.base_name() || n == Building::Manhattan.base_name()));
+        assert!(ww2.wonders.contains(&(Building::Pyramids.base_name().to_string(), Some("Cairo".into()))));
     }
 
     #[test]

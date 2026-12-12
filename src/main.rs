@@ -1440,15 +1440,17 @@ fn setup_world(
     }
 
     // Wonders that stand in no people's city: the ancient ones lost to history, the modern ones (the
-    // Internet) shared by the whole world. Nobody may build them again, and nobody has their effect.
+    // Internet) shared by the whole world, and those standing in a city beyond the scenario's map (the
+    // Pyramids, in a war fought in Europe). Nobody may build them again, and nobody has their effect.
     for (wonder, at) in &scenario.wonders {
-        if at.is_none() {
-            if let Some(w) = Building::ALL.into_iter().find(|b| b.is_wonder() && b.base_name() == wonder) {
-                let modern = w.required_tech().is_some_and(|t| t.era() == bevy_civ::tech::Era::Modern);
-                let fate = if modern { "shared by the whole world" } else { "lost to history" };
-                wonders.built.insert(w, (NOBODY, fate.into()));
-            }
-        }
+        let Some(w) = Building::ALL.into_iter().find(|b| b.is_wonder() && b.base_name() == wonder) else { continue };
+        let fate = match at {
+            Some(city) if scenario.has_city(city) => continue,
+            Some(city) => format!("{city}, beyond this map"),
+            None if w.required_tech().is_some_and(|t| t.era() == bevy_civ::tech::Era::Modern) => "shared by the whole world".into(),
+            None => "lost to history".into(),
+        };
+        wonders.built.insert(w, (NOBODY, fate));
     }
     let id_of = |name: &str| defs.iter().position(|d| d.name == name).map(|i| i as u32);
     for (a, b) in &scenario.wars {

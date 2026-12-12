@@ -817,9 +817,15 @@ Chinese and American armour and bombers, the nuclear arsenals of the seven nucle
 and nobody needs settlers or workers - in a developed world no one founds new cities. Scenario
 options for this: `"developed"`, `"wonders"` (wonder and city, or null) and `"objectives"`.
 
+The period scenarios (1775, 1805, 1914, 1939) start with the wonders of their day standing too:
+Newton's College, Shakespeare's Theatre and King Richard's Crusade in London, Leonardo's Workshop in
+Milan, and from 1914 the Eiffel Tower in Paris; the ancient ones long destroyed lost to
+history; those in a city beyond the map (the Pyramids in Cairo, for a war fought over the Atlantic)
+standing there, out of anyone's reach. Nobody can build a wonder that already stands. A city named
+in `"wonders"` that is not on the scenario's map is such a place beyond it.
+
 Leaders are historical up to 1914; the
-1939 and 2025 scenarios use generic titles and portraits, never real people. Not yet adapted for
-the later starts: ancient wonders can still be built.
+1939 and 2025 scenarios use generic titles and portraits, never real people.
 
 Still Earth-only (later stages): the wording of tips, help and many messages, the civilizations'
 traits (keyed by name in `src/traits.rs`), and the rules themselves, which are written against
